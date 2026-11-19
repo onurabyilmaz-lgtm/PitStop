@@ -202,8 +202,480 @@ CREATE TABLE Invoice (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- =============================================================================
--- PART 2: TRIGGERS  (Phase 2)
+-- PART 2: TRIGGERS  (Phase 2, PLAN.md section 5)
+-- Every business-rule error uses SQLSTATE 45000 and a message that starts
+-- with the rule code (BR-xx or Dx).
+-- Naming: trg_<table>_<bi|ai|bu|au|bd|ad>, one trigger per table and event.
 -- =============================================================================
+
+DELIMITER $$
+
+-- -----------------------------------------------------------------------------
+-- Helper: editable(order_id)  (BR-11 + D8)
+-- Lines may change only while the order is Pending, In Progress, Testing or
+-- Ready and has no invoice. A missing order is left to the foreign key check.
+-- -----------------------------------------------------------------------------
+CREATE PROCEDURE sp_assert_order_editable(IN p_order_id INT)
+    READS SQL DATA
+BEGIN
+    DECLARE v_status VARCHAR(20);
+    SET v_status = (SELECT status FROM ServiceOrder WHERE order_id = p_order_id);
+    IF v_status IS NOT NULL AND (
+           v_status NOT IN ('Pending','In Progress','Testing','Ready')
+           OR EXISTS (SELECT 1 FROM Invoice WHERE order_id = p_order_id)) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'BR-11: lines of an invoiced, delivered or cancelled order are locked';
+    END IF;
+END$$
+
+-- -----------------------------------------------------------------------------
+-- Technician
+-- -----------------------------------------------------------------------------
+
+-- D6: a technician who leads active orders (BR-02 sense) cannot be deactivated
+CREATE TRIGGER trg_technician_bu BEFORE UPDATE ON Technician
+FOR EACH ROW
+BEGIN
+    IF OLD.is_active = TRUE AND NEW.is_active = FALSE AND EXISTS (
+           SELECT 1 FROM ServiceOrder
+           WHERE lead_technician_id = OLD.technician_id
+             AND status IN ('Pending','In Progress','Testing')) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'D6: reassign the technician''s active orders first';
+    END IF;
+END$$
+
+-- -----------------------------------------------------------------------------
+-- Vehicle
+-- -----------------------------------------------------------------------------
+
+-- D9: store plates without spaces and in upper case
+CREATE TRIGGER trg_vehicle_bi BEFORE INSERT ON Vehicle
+FOR EACH ROW
+BEGIN
+    SET NEW.plate_number = UPPER(REPLACE(NEW.plate_number, ' ', ''));
+END$$
+
+CREATE TRIGGER trg_vehicle_bu BEFORE UPDATE ON Vehicle
+FOR EACH ROW
+BEGIN
+    SET NEW.plate_number = UPPER(REPLACE(NEW.plate_number, ' ', ''));
+END$$
+
+-- -----------------------------------------------------------------------------
+-- ServiceOrder
+-- -----------------------------------------------------------------------------
+
+-- Order of checks: BR-03 (initial state), D6, BR-02, BR-14, BR-04
+CREATE TRIGGER trg_serviceorder_bi BEFORE INSERT ON ServiceOrder
+FOR EACH ROW
+BEGIN
+    DECLARE v_lead_active  BOOLEAN;
+    DECLARE v_lead_count   INT;
+    DECLARE v_max_mileage  INT;
+
+    -- BR-03: every order starts as Pending and undelivered
+    IF NEW.status <> 'Pending' THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'BR-03: new orders must start as Pending';
+    END IF;
+    IF NEW.delivered_at IS NOT NULL THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'BR-03: a new order cannot have a delivery time';
+    END IF;
+
+    -- D6: the lead technician must be active
+    SET v_lead_active = (SELECT is_active FROM Technician
+                         WHERE technician_id = NEW.lead_technician_id);
+    IF v_lead_active = FALSE THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'D6: an inactive technician cannot lead an order';
+    END IF;
+
+    -- BR-02: at most 2 active (Pending, In Progress, Testing) orders per lead
+    SET v_lead_count = (SELECT COUNT(*) FROM ServiceOrder
+                        WHERE lead_technician_id = NEW.lead_technician_id
+                          AND status IN ('Pending','In Progress','Testing'));
+    IF v_lead_count >= 2 THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'BR-02: technician already leads 2 active orders';
+    END IF;
+
+    -- BR-14: one active (not Delivered, not Cancelled) order per vehicle
+    IF EXISTS (SELECT 1 FROM ServiceOrder
+               WHERE vehicle_id = NEW.vehicle_id
+                 AND status NOT IN ('Delivered','Cancelled')) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'BR-14: vehicle already has an active order';
+    END IF;
+
+    -- BR-04: mileage not lower than the highest non-cancelled reading (D5)
+    SET v_max_mileage = (SELECT MAX(intake_mileage) FROM ServiceOrder
+                         WHERE vehicle_id = NEW.vehicle_id
+                           AND status <> 'Cancelled');
+    IF v_max_mileage IS NOT NULL AND NEW.intake_mileage < v_max_mileage THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'BR-04: intake mileage is lower than the last recorded mileage';
+    END IF;
+END$$
+
+-- Order of checks: BR-03 (immutable, closed, transitions), D4, D6, BR-02, BR-04
+CREATE TRIGGER trg_serviceorder_bu BEFORE UPDATE ON ServiceOrder
+FOR EACH ROW
+BEGIN
+    DECLARE v_lead_active     BOOLEAN;
+    DECLARE v_lead_count      INT;
+    DECLARE v_max_mileage     INT;
+    DECLARE v_payment_status  VARCHAR(10);
+
+    -- BR-03: vehicle and check-in time never change
+    IF NOT (NEW.vehicle_id <=> OLD.vehicle_id)
+       OR NOT (NEW.check_in_at <=> OLD.check_in_at) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'BR-03: vehicle and check-in time are immutable';
+    END IF;
+
+    -- BR-03: Delivered and Cancelled orders are frozen (any column change)
+    IF OLD.status IN ('Delivered','Cancelled') AND NOT (
+           NEW.order_id                          <=> OLD.order_id
+       AND NEW.lead_technician_id                <=> OLD.lead_technician_id
+       AND NEW.order_type                        <=> OLD.order_type
+       AND NEW.estimated_delivery_date           <=> OLD.estimated_delivery_date
+       AND NEW.delivered_at                      <=> OLD.delivered_at
+       AND NEW.intake_mileage                    <=> OLD.intake_mileage
+       AND BINARY NEW.customer_complaint         <=> BINARY OLD.customer_complaint
+       AND BINARY NEW.insurance_company          <=> BINARY OLD.insurance_company
+       AND BINARY NEW.insurance_claim_no         <=> BINARY OLD.insurance_claim_no
+       AND NEW.status                            <=> OLD.status) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'BR-03: closed orders cannot be changed';
+    END IF;
+
+    -- BR-03: status transitions (PLAN.md section 4)
+    IF NOT (NEW.status <=> OLD.status) THEN
+        IF NOT (   (OLD.status = 'Pending'     AND NEW.status = 'In Progress')
+                OR (OLD.status = 'In Progress' AND NEW.status = 'Testing')
+                OR (OLD.status = 'Testing'     AND NEW.status = 'Ready')
+                OR (OLD.status = 'Ready'       AND NEW.status = 'Delivered')
+                OR (OLD.status IN ('Pending','In Progress','Testing','Ready')
+                    AND NEW.status = 'Cancelled')) THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'BR-03: invalid status transition';
+        END IF;
+
+        IF NEW.status = 'Delivered' THEN
+            SET v_payment_status = (SELECT payment_status FROM Invoice
+                                    WHERE order_id = OLD.order_id);
+            IF v_payment_status IS NULL OR v_payment_status <> 'Paid' THEN
+                SIGNAL SQLSTATE '45000'
+                    SET MESSAGE_TEXT = 'BR-03: order must be invoiced and paid before delivery';
+            END IF;
+            IF NEW.delivered_at IS NULL THEN
+                SET NEW.delivered_at = NOW();
+            END IF;
+        ELSEIF NEW.status = 'Cancelled' THEN
+            -- D4: an invoiced order cannot be cancelled
+            IF EXISTS (SELECT 1 FROM Invoice WHERE order_id = OLD.order_id) THEN
+                SIGNAL SQLSTATE '45000'
+                    SET MESSAGE_TEXT = 'D4: invoiced order cannot be cancelled';
+            END IF;
+        END IF;
+    END IF;
+
+    -- D6 and BR-02 when the lead changes on an active order
+    IF NOT (NEW.lead_technician_id <=> OLD.lead_technician_id)
+       AND NEW.status IN ('Pending','In Progress','Testing') THEN
+        SET v_lead_active = (SELECT is_active FROM Technician
+                             WHERE technician_id = NEW.lead_technician_id);
+        IF v_lead_active = FALSE THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'D6: an inactive technician cannot lead an order';
+        END IF;
+        SET v_lead_count = (SELECT COUNT(*) FROM ServiceOrder
+                            WHERE lead_technician_id = NEW.lead_technician_id
+                              AND status IN ('Pending','In Progress','Testing')
+                              AND order_id <> OLD.order_id);
+        IF v_lead_count >= 2 THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'BR-02: technician already leads 2 active orders';
+        END IF;
+    END IF;
+
+    -- BR-04 (with D5) when the mileage changes
+    IF NOT (NEW.intake_mileage <=> OLD.intake_mileage) THEN
+        SET v_max_mileage = (SELECT MAX(intake_mileage) FROM ServiceOrder
+                             WHERE vehicle_id = NEW.vehicle_id
+                               AND status <> 'Cancelled'
+                               AND order_id <> OLD.order_id);
+        IF v_max_mileage IS NOT NULL AND NEW.intake_mileage < v_max_mileage THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'BR-04: intake mileage is lower than the last recorded mileage';
+        END IF;
+    END IF;
+END$$
+
+-- BR-07: cancelling an order returns all its parts to stock.
+-- Usage lines are kept for history and are locked by D8 from now on.
+CREATE TRIGGER trg_serviceorder_au AFTER UPDATE ON ServiceOrder
+FOR EACH ROW
+BEGIN
+    IF OLD.status <> 'Cancelled' AND NEW.status = 'Cancelled' THEN
+        UPDATE SparePart sp
+        JOIN (SELECT part_id, SUM(quantity_used) AS qty
+              FROM OrderPartUsage
+              WHERE order_id = NEW.order_id
+              GROUP BY part_id) u ON u.part_id = sp.part_id
+        SET sp.stock_quantity = sp.stock_quantity + u.qty;
+    END IF;
+END$$
+
+-- D1: orders are never deleted (cascade deletes would skip the stock triggers)
+CREATE TRIGGER trg_serviceorder_bd BEFORE DELETE ON ServiceOrder
+FOR EACH ROW
+BEGIN
+    SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'D1: orders cannot be deleted, set status to Cancelled';
+END$$
+
+-- -----------------------------------------------------------------------------
+-- OrderLabor
+-- -----------------------------------------------------------------------------
+
+-- Order of checks: BR-11/D8, D6, BR-09, then D7 default rate
+CREATE TRIGGER trg_orderlabor_bi BEFORE INSERT ON OrderLabor
+FOR EACH ROW
+BEGIN
+    DECLARE v_active     BOOLEAN;
+    DECLARE v_specialty  VARCHAR(20);
+    DECLARE v_rate       DECIMAL(8,2);
+
+    CALL sp_assert_order_editable(NEW.order_id);
+
+    SELECT is_active, specialty, hourly_rate
+      INTO v_active, v_specialty, v_rate
+      FROM Technician
+     WHERE technician_id = NEW.technician_id;
+
+    -- D6: inactive technicians get no labor lines
+    IF v_active = FALSE THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'D6: an inactive technician cannot be assigned labor';
+    END IF;
+
+    -- BR-09: specialty must match the operation category
+    IF v_specialty IS NOT NULL AND v_specialty <> NEW.operation_category THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'BR-09: technician specialty does not match the operation category';
+    END IF;
+
+    -- D7: snapshot the current rate when none is given
+    IF NEW.applied_hourly_rate IS NULL THEN
+        SET NEW.applied_hourly_rate = v_rate;
+    END IF;
+END$$
+
+CREATE TRIGGER trg_orderlabor_bu BEFORE UPDATE ON OrderLabor
+FOR EACH ROW
+BEGIN
+    DECLARE v_active     BOOLEAN;
+    DECLARE v_specialty  VARCHAR(20);
+
+    IF NOT (NEW.order_id <=> OLD.order_id) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'BR-11: line cannot be moved to another order';
+    END IF;
+
+    CALL sp_assert_order_editable(OLD.order_id);
+
+    IF NOT (NEW.technician_id <=> OLD.technician_id)
+       OR NOT (NEW.operation_category <=> OLD.operation_category) THEN
+        SELECT is_active, specialty
+          INTO v_active, v_specialty
+          FROM Technician
+         WHERE technician_id = NEW.technician_id;
+
+        IF v_active = FALSE THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'D6: an inactive technician cannot be assigned labor';
+        END IF;
+        IF v_specialty IS NOT NULL AND v_specialty <> NEW.operation_category THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'BR-09: technician specialty does not match the operation category';
+        END IF;
+    END IF;
+END$$
+
+CREATE TRIGGER trg_orderlabor_bd BEFORE DELETE ON OrderLabor
+FOR EACH ROW
+BEGIN
+    CALL sp_assert_order_editable(OLD.order_id);
+END$$
+
+-- -----------------------------------------------------------------------------
+-- OrderPartUsage
+-- The part row is read with FOR UPDATE so the stock check sees the latest
+-- committed value and concurrent additions of the same part wait (report 3.4).
+-- -----------------------------------------------------------------------------
+
+-- Order of checks: BR-11/D8, D7 default price, BR-01
+CREATE TRIGGER trg_orderpartusage_bi BEFORE INSERT ON OrderPartUsage
+FOR EACH ROW
+BEGIN
+    DECLARE v_stock  INT;
+    DECLARE v_price  DECIMAL(10,2);
+
+    CALL sp_assert_order_editable(NEW.order_id);
+
+    SELECT stock_quantity, unit_price
+      FROM SparePart
+     WHERE part_id = NEW.part_id
+       FOR UPDATE
+      INTO v_stock, v_price;
+
+    -- D7: snapshot the current catalog price when none is given
+    IF NEW.unit_sold_price IS NULL THEN
+        SET NEW.unit_sold_price = v_price;
+    END IF;
+
+    -- BR-01: enough stock for the requested quantity
+    IF v_stock IS NOT NULL AND v_stock < NEW.quantity_used THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'BR-01: insufficient stock';
+    END IF;
+END$$
+
+-- BR-05: deduct stock (CHECK stock_quantity >= 0 is the second line of defense)
+CREATE TRIGGER trg_orderpartusage_ai AFTER INSERT ON OrderPartUsage
+FOR EACH ROW
+BEGIN
+    UPDATE SparePart
+       SET stock_quantity = stock_quantity - NEW.quantity_used
+     WHERE part_id = NEW.part_id;
+END$$
+
+-- Order of checks: BR-11 (no moving), BR-11/D8, BR-01 on the extra quantity
+CREATE TRIGGER trg_orderpartusage_bu BEFORE UPDATE ON OrderPartUsage
+FOR EACH ROW
+BEGIN
+    DECLARE v_stock INT;
+
+    IF NOT (NEW.order_id <=> OLD.order_id) OR NOT (NEW.part_id <=> OLD.part_id) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'BR-11: change the part by deleting and re-adding the line';
+    END IF;
+
+    CALL sp_assert_order_editable(OLD.order_id);
+
+    IF NEW.quantity_used > OLD.quantity_used THEN
+        SELECT stock_quantity
+          FROM SparePart
+         WHERE part_id = OLD.part_id
+           FOR UPDATE
+          INTO v_stock;
+        IF v_stock < NEW.quantity_used - OLD.quantity_used THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'BR-01: insufficient stock';
+        END IF;
+    END IF;
+END$$
+
+-- BR-05 (difference): adjust stock by the change in quantity
+CREATE TRIGGER trg_orderpartusage_au AFTER UPDATE ON OrderPartUsage
+FOR EACH ROW
+BEGIN
+    IF NEW.quantity_used <> OLD.quantity_used THEN
+        UPDATE SparePart
+           SET stock_quantity = stock_quantity - (NEW.quantity_used - OLD.quantity_used)
+         WHERE part_id = NEW.part_id;
+    END IF;
+END$$
+
+CREATE TRIGGER trg_orderpartusage_bd BEFORE DELETE ON OrderPartUsage
+FOR EACH ROW
+BEGIN
+    CALL sp_assert_order_editable(OLD.order_id);
+END$$
+
+-- D2: a deleted line returns its quantity to stock
+CREATE TRIGGER trg_orderpartusage_ad AFTER DELETE ON OrderPartUsage
+FOR EACH ROW
+BEGIN
+    UPDATE SparePart
+       SET stock_quantity = stock_quantity + OLD.quantity_used
+     WHERE part_id = OLD.part_id;
+END$$
+
+-- -----------------------------------------------------------------------------
+-- Invoice
+-- -----------------------------------------------------------------------------
+
+-- Order of checks: BR-03, BR-06, D10 payment method, then paid_at default
+CREATE TRIGGER trg_invoice_bi BEFORE INSERT ON Invoice
+FOR EACH ROW
+BEGIN
+    DECLARE v_status VARCHAR(20);
+
+    SET v_status = (SELECT status FROM ServiceOrder WHERE order_id = NEW.order_id);
+
+    -- BR-03: invoices only for Ready orders
+    IF v_status IS NOT NULL AND v_status <> 'Ready' THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'BR-03: invoice only for Ready orders';
+    END IF;
+
+    -- BR-06: the order needs at least one labor or part line
+    IF v_status IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM OrderLabor     WHERE order_id = NEW.order_id)
+       AND NOT EXISTS (SELECT 1 FROM OrderPartUsage WHERE order_id = NEW.order_id) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'BR-06: order has no lines';
+    END IF;
+
+    -- D10: a paid invoice records how it was paid
+    IF NEW.payment_status = 'Paid' AND NEW.payment_method IS NULL THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'D10: a paid invoice must record the payment method';
+    END IF;
+    IF NEW.payment_status = 'Paid' AND NEW.paid_at IS NULL THEN
+        SET NEW.paid_at = NOW();
+    END IF;
+END$$
+
+-- D10: the invoice header is immutable and Paid never reverts
+CREATE TRIGGER trg_invoice_bu BEFORE UPDATE ON Invoice
+FOR EACH ROW
+BEGIN
+    IF NOT (NEW.order_id <=> OLD.order_id)
+       OR NOT (BINARY NEW.invoice_number <=> BINARY OLD.invoice_number)
+       OR NOT (NEW.issued_at <=> OLD.issued_at)
+       OR NOT (NEW.tax_rate <=> OLD.tax_rate) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'D10: invoice header is immutable';
+    END IF;
+
+    IF OLD.payment_status = 'Paid' AND NEW.payment_status = 'Pending' THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'D10: paid invoice cannot revert';
+    END IF;
+
+    IF NEW.payment_status = 'Paid' AND NEW.payment_method IS NULL THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'D10: a paid invoice must record the payment method';
+    END IF;
+    IF NEW.payment_status = 'Paid' AND NEW.paid_at IS NULL THEN
+        SET NEW.paid_at = NOW();
+    END IF;
+END$$
+
+-- D10: invoices are legal records and are never deleted
+CREATE TRIGGER trg_invoice_bd BEFORE DELETE ON Invoice
+FOR EACH ROW
+BEGIN
+    SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'D10: invoices cannot be deleted';
+END$$
+
+DELIMITER ;
 
 -- =============================================================================
 -- PART 3: VIEWS  (Phase 3)
