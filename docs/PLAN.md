@@ -342,8 +342,9 @@ her kural R için:
   2. Geçerli işlemi çalıştır       → hata OLMAMALI
   3. Geçersiz işlemi çalıştır      → hata mesajı 'R:' ile BAŞLAMALI
   4. Stok kuralı ise SparePart.stock_quantity'yi öncesi/sonrası karşılaştır
-  5. Test verisini temizle (sipariş silinemediği için: testleri boş şemada çalıştır,
-     sonra 01_schema_ddl.sql'i yeniden çalıştırarak sıfırla)
+  5. Test verisini temizle: sipariş ve fatura DELETE ile silinemediği için test dosyası
+     tabloları başta ve sonda TRUNCATE ile boşaltır (TRUNCATE DELETE trigger'larını
+     tetiklemez). Mevcut veri de silinir; gerekirse 02_data_seed.sql yeniden çalıştırılır.
 ```
 Sonuçları `docs/TEST_RESULTS.md`'ye tablo olarak yaz: `Kural | Senaryo | Beklenen | Sonuç (PASS/FAIL)`.
 Kapsanması zorunlu: BR-01…BR-14, D1, D2 (UPDATE ve DELETE), D3 (3 işçilik + 2 parça satırlı fatura, toplam elle hesaplanandan farklı olmamalı; **yuvarlama:** 90.045'li tek satırlı fatura ve filo indirimli birkaç satır — satırlar + ara toplam + KDV + genel toplam kuruşu kuruşuna tutmalı), D4, D5, D6 (Technician BU dahil; **Ready siparişte pasif lider reddedilir, Ready siparişte BR-02 sayılmaz**), D7, D8, D9, D10 (payment_method kontrolü dahil).
