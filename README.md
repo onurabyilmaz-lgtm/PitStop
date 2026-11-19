@@ -107,6 +107,6 @@ Beklenen hatalar (ör. `BR-01: insufficient stock`) test aracı tarafından yaka
 
 - **Hata mesajları kural koduyla başlar:** `BR-03: invalid status transition`, `D10: invoices cannot be deleted` gibi. Kodların anlamı raporun 1.4 bölümünde (BR-xx) ve `docs/DEVIATIONS.md`'de (Dx).
 - **Sipariş ve fatura silinmez.** Vazgeçilen sipariş `Cancelled` yapılır (parçalar stoka döner); fatura yasal kayıttır. Veriyi sıfırlamanın yolu `02_data_seed.sql`'dir.
-- **Tablo adlarının büyük/küçük harfi:** Windows'ta MySQL tablo adlarını küçük harfle saklar (`serviceorder`), Linux'ta harfe duyarlıdır. Script'ler adları her yerde aynı yazdığı için (`ServiceOrder`) her iki ortamda da çalışır.
+- **Tablo adlarının büyük/küçük harfi:** Windows'ta MySQL tablo adlarını küçük harfle saklar (`serviceorder`), Linux'ta harfe duyarlıdır. Script'ler adları her yerde aynı yazdığı için (`ServiceOrder`) her iki ortamda da çalışır. Test #72 yalnızca Windows/büyük-küçük harf duyarsız kurulumlarda anlamlıdır.
 - **Saat dilimi:** BR-13 (`estimated_delivery_date ≥ DATE(check_in_at)`) oturumun saat dilimine göre hesaplanır. Sunucu ve uygulama Türkiye saatinde çalışmalıdır.
 - **Gizli bilgiler:** bağlantı bilgisi ya da şifre gerekiyorsa kökte bir `.env` dosyasına yazın; `.env` git'e gönderilmez.
