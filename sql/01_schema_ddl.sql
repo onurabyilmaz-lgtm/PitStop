@@ -382,22 +382,24 @@ BEGIN
         END IF;
     END IF;
 
-    -- D6 and BR-02 when the lead changes on an active order
-    IF NOT (NEW.lead_technician_id <=> OLD.lead_technician_id)
-       AND NEW.status IN ('Pending','In Progress','Testing') THEN
+    -- When the lead changes: D6 on every open order (Ready included),
+    -- BR-02 only while the order is active. Closed orders were rejected above.
+    IF NOT (NEW.lead_technician_id <=> OLD.lead_technician_id) THEN
         SET v_lead_active = (SELECT is_active FROM Technician
                              WHERE technician_id = NEW.lead_technician_id);
         IF v_lead_active = FALSE THEN
             SIGNAL SQLSTATE '45000'
                 SET MESSAGE_TEXT = 'D6: an inactive technician cannot lead an order';
         END IF;
-        SET v_lead_count = (SELECT COUNT(*) FROM ServiceOrder
-                            WHERE lead_technician_id = NEW.lead_technician_id
-                              AND status IN ('Pending','In Progress','Testing')
-                              AND order_id <> OLD.order_id);
-        IF v_lead_count >= 2 THEN
-            SIGNAL SQLSTATE '45000'
-                SET MESSAGE_TEXT = 'BR-02: technician already leads 2 active orders';
+        IF NEW.status IN ('Pending','In Progress','Testing') THEN
+            SET v_lead_count = (SELECT COUNT(*) FROM ServiceOrder
+                                WHERE lead_technician_id = NEW.lead_technician_id
+                                  AND status IN ('Pending','In Progress','Testing')
+                                  AND order_id <> OLD.order_id);
+            IF v_lead_count >= 2 THEN
+                SIGNAL SQLSTATE '45000'
+                    SET MESSAGE_TEXT = 'BR-02: technician already leads 2 active orders';
+            END IF;
         END IF;
     END IF;
 
@@ -678,5 +680,88 @@ END$$
 DELIMITER ;
 
 -- =============================================================================
--- PART 3: VIEWS  (Phase 3)
+-- PART 3: VIEWS  (Phase 3, PLAN.md section 6)
+-- Derived values are calculated, never stored (report 2.6, Conger p. 55).
 -- =============================================================================
+
+-- BR-12 / D3: invoice totals.
+-- No fan-out: parts and labor are aggregated in separate subqueries and
+-- joined afterwards, so the two 1:N line tables never multiply each other.
+-- Rounding (D3): every line amount is rounded to 2 decimals first, the
+-- subtotal is the sum of the rounded lines, tax is ROUND(subtotal x rate, 2)
+-- and grand_total = subtotal + tax_amount. Lines, subtotal, tax and grand
+-- total therefore always add up to the cent.
+CREATE VIEW v_invoice_summary AS
+SELECT s.invoice_id,
+       s.invoice_number,
+       s.order_id,
+       s.issued_at,
+       s.tax_rate,
+       s.payment_status,
+       s.payment_method,
+       s.paid_at,
+       s.parts_total,
+       s.labor_total,
+       s.subtotal,
+       ROUND(s.subtotal * s.tax_rate / 100, 2)              AS tax_amount,
+       s.subtotal + ROUND(s.subtotal * s.tax_rate / 100, 2) AS grand_total
+FROM (SELECT i.invoice_id,
+             i.invoice_number,
+             i.order_id,
+             i.issued_at,
+             i.tax_rate,
+             i.payment_status,
+             i.payment_method,
+             i.paid_at,
+             COALESCE(p.parts_total, 0)                              AS parts_total,
+             COALESCE(l.labor_total, 0)                              AS labor_total,
+             COALESCE(p.parts_total, 0) + COALESCE(l.labor_total, 0) AS subtotal
+      FROM Invoice i
+      LEFT JOIN (SELECT order_id,
+                        SUM(ROUND(quantity_used * unit_sold_price, 2)) AS parts_total
+                 FROM OrderPartUsage
+                 GROUP BY order_id) p ON p.order_id = i.order_id
+      LEFT JOIN (SELECT order_id,
+                        SUM(ROUND(duration_hours * applied_hourly_rate
+                                  * (1 - discount_rate / 100), 2)) AS labor_total
+                 FROM OrderLabor
+                 GROUP BY order_id) l ON l.order_id = i.order_id) s;
+
+-- BR-02: active (Pending, In Progress, Testing) lead orders per technician.
+-- Every technician is listed, including those with 0 active orders.
+CREATE VIEW v_technician_workload AS
+SELECT t.technician_id,
+       t.first_name,
+       t.last_name,
+       t.specialty,
+       t.is_active,
+       COUNT(so.order_id)                              AS active_lead_orders,
+       (COUNT(so.order_id) < 2 AND t.is_active = TRUE) AS is_available
+FROM Technician t
+LEFT JOIN ServiceOrder so
+       ON so.lead_technician_id = t.technician_id
+      AND so.status IN ('Pending','In Progress','Testing')
+GROUP BY t.technician_id;
+
+-- D5: current mileage of each vehicle, cancelled orders excluded.
+-- Vehicles without a non-cancelled order show NULL.
+CREATE VIEW v_vehicle_mileage AS
+SELECT v.vehicle_id,
+       v.plate_number,
+       MAX(so.intake_mileage) AS current_mileage
+FROM Vehicle v
+LEFT JOIN ServiceOrder so
+       ON so.vehicle_id = v.vehicle_id
+      AND so.status <> 'Cancelled'
+GROUP BY v.vehicle_id;
+
+-- BR-05 warning: parts at or below their critical threshold
+CREATE VIEW v_critical_stock AS
+SELECT part_id,
+       part_code,
+       part_name,
+       category,
+       stock_quantity,
+       critical_stock_threshold
+FROM SparePart
+WHERE stock_quantity <= critical_stock_threshold;

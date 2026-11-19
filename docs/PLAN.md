@@ -105,10 +105,10 @@ FK kolonlarına ayrıca index (InnoDB otomatik oluşturur, ek iş yok). Ek index
 |---|---|---|
 | D1 | `ServiceOrder` satırı **hiçbir zaman silinemez** (BEFORE DELETE trigger → hata). Siparişten vazgeçmek = `Cancelled`. FK'ler raporda yazıldığı gibi kalır. | MySQL'de cascade silme trigger tetiklemez; silinen siparişin parçaları stoka dönmezdi. |
 | D2 | `OrderPartUsage` için INSERT'e ek olarak **UPDATE ve DELETE** stok trigger'ları. | Miktar değişince veya satır silinince stok bozulmasın. |
-| D3 | `v_invoice_summary` toplamları **ayrı alt sorgularda** gruplanıp birleştirilir. | İki 1:N tabloyu aynı anda JOIN'lemek satırları çoğaltır (fan-out), toplamlar yanlış çıkar. |
+| D3 | `v_invoice_summary` toplamları **ayrı alt sorgularda** gruplanıp birleştirilir. **Yuvarlama:** her satır tutarı önce 2 haneye yuvarlanır, ara toplam yuvarlanmış satırların toplamıdır, `tax_amount = ROUND(subtotal × tax_rate / 100, 2)`, `grand_total = subtotal + tax_amount`. | İki 1:N tabloyu aynı anda JOIN'lemek satırları çoğaltır (fan-out), toplamlar yanlış çıkar. Yuvarlanmamış ara toplamdan hesaplanan KDV/genel toplam, faturada görünen satırlarla kuruş farkı verebiliyordu (ör. 90.045 → 90.05 + 18.01 = 108.06 ama genel toplam 108.05). |
 | D4 | **Faturası olan sipariş iptal edilemez.** | BR-03'teki "teslim edilmemiş her sipariş iptal edilebilir" ifadesi faturalı siparişi de kapsıyordu. |
 | D5 | BR-04 ve `v_vehicle_mileage` **iptal edilmiş siparişleri hariç tutar.** | Yanlış girilip iptal edilen yüksek bir km, aracın sonraki tüm girişlerini kilitlemesin. |
-| D6 | **Pasif teknisyen** (`is_active = FALSE`) sipariş lideri yapılamaz ve işçilik satırı alamaz. BR-02 anlamında aktif siparişlerin lideri olan teknisyen pasif yapılamaz (önce siparişler devredilir). | is_active anlamlı olsun; aktif siparişin lideri pasif kalmasın. |
+| D6 | **Pasif teknisyen** (`is_active = FALSE`) sipariş lideri yapılamaz ve işçilik satırı alamaz. BR-02 anlamında aktif siparişlerin lideri olan teknisyen pasif yapılamaz (önce siparişler devredilir). Lider değişikliğinde D6 kontrolü kapanmamış **her** siparişte (Ready dahil) çalışır; BR-02 sayımı yalnızca aktif durumlarla sınırlıdır. | is_active anlamlı olsun; aktif ya da Ready siparişin lideri pasif olmasın. |
 | D7 | `applied_hourly_rate` / `unit_sold_price` **gönderilmezse** trigger teknisyenin `hourly_rate`'ini / parçanın `unit_price`'ını kopyalar. | Tarihsel fiyat tutarlı ve otomatik olsun. |
 | D8 | Satır kilidi genişletildi: işçilik/parça satırları yalnızca sipariş durumu `Pending`, `In Progress`, `Testing`, `Ready` **ve** fatura yokken değiştirilebilir. | BR-11'i tamamlar; iptal/teslim edilmiş siparişin satırları da donar (yoksa iptal sonrası satır silmek stoku iki kez iade ederdi). |
 | D9 | `Vehicle.plate_number` kaydedilmeden önce **boşluksuz ve büyük harfe** çevrilir. | "34 ABC 123" ile "34abc123" aynı araç sayılsın; UNIQUE güvenilir olsun. |
@@ -216,9 +216,11 @@ NEW.plate_number := UPPER(REPLACE(NEW.plate_number, ' ', ''))
      NEW = 'Delivered': fatura yok veya Paid değil → BR-03: order must be invoiced and paid
                          NEW.delivered_at IS NULL ise NEW.delivered_at := NOW()
      NEW = 'Cancelled': fatura varsa  → D4: invoiced order cannot be cancelled
-4. NEW.lead_technician_id <> OLD.lead_technician_id ve NEW.status BR-02 aktif ise:
+4. NEW.lead_technician_id <> OLD.lead_technician_id ise (kapanmamış her sipariş, Ready dahil;
+   kapalı siparişler 2. adımda zaten reddedildi):
      yeni teknisyen pasif              → D6
-     COUNT(diğer aktif siparişleri, bu sipariş HARİÇ) >= 2 → BR-02
+     NEW.status BR-02 aktif ise:
+       COUNT(diğer aktif siparişleri, bu sipariş HARİÇ) >= 2 → BR-02
 5. NEW.intake_mileage <> OLD.intake_mileage ise:
      m := MAX(...) bu sipariş HARİÇ, Cancelled hariç; NEW < m → BR-04
 ```
@@ -304,21 +306,23 @@ BR-12 ve BR-13, BR-08 tavanı, BR-10: CHECK ile (rapor 2.5). BR-05'in "kritik st
 
 ## 6. View'lar (türetilmiş veri — rapor 2.6)
 
-**v_invoice_summary (D3 — fan-out yok)**
+**v_invoice_summary (D3 — fan-out yok, satır bazında yuvarlama)**
 ```sql
-SELECT i.invoice_id, i.invoice_number, i.order_id, i.issued_at, i.tax_rate,
-       i.payment_status, i.payment_method, i.paid_at,
-       ROUND(COALESCE(p.parts_total,0),2)                                   AS parts_total,
-       ROUND(COALESCE(l.labor_total,0),2)                                   AS labor_total,
-       ROUND(COALESCE(p.parts_total,0)+COALESCE(l.labor_total,0),2)         AS subtotal,
-       ROUND((COALESCE(p.parts_total,0)+COALESCE(l.labor_total,0))*i.tax_rate/100,2) AS tax_amount,
-       ROUND((COALESCE(p.parts_total,0)+COALESCE(l.labor_total,0))*(1+i.tax_rate/100),2) AS grand_total
-FROM Invoice i
-LEFT JOIN (SELECT order_id, SUM(quantity_used*unit_sold_price) parts_total
-           FROM OrderPartUsage GROUP BY order_id) p ON p.order_id = i.order_id
-LEFT JOIN (SELECT order_id, SUM(duration_hours*applied_hourly_rate*(1-discount_rate/100)) labor_total
-           FROM OrderLabor GROUP BY order_id) l ON l.order_id = i.order_id;
+SELECT s.*,  -- invoice columns, parts_total, labor_total, subtotal
+       ROUND(s.subtotal * s.tax_rate / 100, 2)              AS tax_amount,
+       s.subtotal + ROUND(s.subtotal * s.tax_rate / 100, 2) AS grand_total
+FROM (SELECT i.invoice_id, i.invoice_number, i.order_id, i.issued_at, i.tax_rate,
+             i.payment_status, i.payment_method, i.paid_at,
+             COALESCE(p.parts_total,0)                          AS parts_total,
+             COALESCE(l.labor_total,0)                          AS labor_total,
+             COALESCE(p.parts_total,0)+COALESCE(l.labor_total,0) AS subtotal
+      FROM Invoice i
+      LEFT JOIN (SELECT order_id, SUM(ROUND(quantity_used*unit_sold_price, 2)) parts_total
+                 FROM OrderPartUsage GROUP BY order_id) p ON p.order_id = i.order_id
+      LEFT JOIN (SELECT order_id, SUM(ROUND(duration_hours*applied_hourly_rate*(1-discount_rate/100), 2)) labor_total
+                 FROM OrderLabor GROUP BY order_id) l ON l.order_id = i.order_id) s;
 ```
+Uygulama katmanı fatura satırlarını aynı formülle gösterir: satır tutarı = `ROUND(..., 2)`. Böylece satırlar, ara toplam, KDV ve genel toplam kuruşu kuruşuna tutar.
 
 **v_technician_workload**: her teknisyen (LEFT JOIN, 0 dahil) için BR-02 aktif lider sipariş sayısı ve `is_available = (sayı < 2 AND is_active)`.
 
@@ -342,7 +346,7 @@ her kural R için:
      sonra 01_schema_ddl.sql'i yeniden çalıştırarak sıfırla)
 ```
 Sonuçları `docs/TEST_RESULTS.md`'ye tablo olarak yaz: `Kural | Senaryo | Beklenen | Sonuç (PASS/FAIL)`.
-Kapsanması zorunlu: BR-01…BR-14, D1, D2 (UPDATE ve DELETE), D3 (3 işçilik + 2 parça satırlı fatura, toplam elle hesaplanandan farklı olmamalı), D4, D5, D6 (Technician BU dahil), D7, D8, D9, D10 (payment_method kontrolü dahil).
+Kapsanması zorunlu: BR-01…BR-14, D1, D2 (UPDATE ve DELETE), D3 (3 işçilik + 2 parça satırlı fatura, toplam elle hesaplanandan farklı olmamalı; **yuvarlama:** 90.045'li tek satırlı fatura ve filo indirimli birkaç satır — satırlar + ara toplam + KDV + genel toplam kuruşu kuruşuna tutmalı), D4, D5, D6 (Technician BU dahil; **Ready siparişte pasif lider reddedilir, Ready siparişte BR-02 sayılmaz**), D7, D8, D9, D10 (payment_method kontrolü dahil).
 **Tek bir FAIL varsa bir sonraki faza geçme.**
 
 ---
