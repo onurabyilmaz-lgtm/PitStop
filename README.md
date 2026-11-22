@@ -1,76 +1,76 @@
 # PitStop — Smart Workshop and Fleet Maintenance System
 
-Haliç Üniversitesi, Veritabanı Sistemleri I (Güz 2026) dönem projesi — Squad 12.
+Haliç University, Database Systems I (Fall 2026) term project — Squad 12.
 
-PitStop, bağımsız bir oto servisin günlük işini tek bir MySQL veritabanında toplar: aracın servise girişinden teslimine kadar iş emri, hangi teknisyenin ne kadar çalıştığı, hangi parçanın raftan çıktığı, sigorta dosyası ve fatura. Atölyenin kuralları (stok eksiye düşmez, teknisyen en fazla 2 aktif işin lideridir, fatura kesilince satırlar kilitlenir, km geriye gidemez …) **veritabanının içinde** CHECK kısıtları ve trigger'larla uygulanır; hiçbir ekran ya da script bunları atlayamaz.
+PitStop stores the daily operations of an independent car workshop in a single MySQL database: service orders from vehicle check-in to delivery, technician labor, spare-part usage, insurance claims and invoices. The workshop rules (stock cannot go negative, a technician leads at most 2 active orders, invoiced lines are locked, mileage cannot decrease, …) are enforced **inside the database** with CHECK constraints and triggers, so no client can bypass them.
 
-- Tasarım raporu: [`docs/Squad_12_Assigment1.pdf`](docs/Squad_12_Assigment1.pdf)
-- Uygulama planı: [`docs/PLAN.md`](docs/PLAN.md)
-- Rapordan sapmalar ve gerekçeleri: [`docs/DEVIATIONS.md`](docs/DEVIATIONS.md)
-- Kural testleri sonucu (131/131 PASS): [`docs/TEST_RESULTS.md`](docs/TEST_RESULTS.md)
+- Design report: [`docs/Squad_12_Assigment1.pdf`](docs/Squad_12_Assigment1.pdf)
+- Implementation plan: [`docs/PLAN.md`](docs/PLAN.md)
+- Deviations from the report: [`docs/DEVIATIONS.md`](docs/DEVIATIONS.md)
+- Test results (131/131 PASS): [`docs/TEST_RESULTS.md`](docs/TEST_RESULTS.md)
 
-Sonraki aşama: FastAPI backend + Streamlit arayüz (3 katmanlı mimari, rapor 2.1).
+Next phase: FastAPI backend and Streamlit UI (three-tier architecture, report 2.1).
 
-## Klasör yapısı
+## Repository structure
 
 ```
 PitStop/
 ├─ README.md
-├─ CLAUDE.md                       AI asistanı için çalışma kuralları
-├─ .gitignore                      .env git'e gitmez
+├─ CLAUDE.md                       AI assistant instructions
+├─ .gitignore
 ├─ docs/
-│  ├─ Squad_12_Assigment1.pdf      tasarım raporu (Assignment 1)
-│  ├─ PLAN.md                      fazlar, kurallar, trigger algoritmaları
-│  ├─ DEVIATIONS.md                rapordan sapmalar (D1–D11 + onaylı ekler)
-│  └─ TEST_RESULTS.md              kural testlerinin sonuçları
+│  ├─ Squad_12_Assigment1.pdf      design report (Assignment 1)
+│  ├─ PLAN.md                      phases, rules, trigger algorithms
+│  ├─ DEVIATIONS.md                deviations from the report (D1–D11 and approved additions)
+│  └─ TEST_RESULTS.md              business-rule test results
 └─ sql/
-   ├─ 01_schema_ddl.sql            8 tablo, CHECK/FK/index, 19 trigger, 1 procedure, 4 view
-   ├─ 02_data_seed.sql             örnek veri (12 müşteri, 25 araç, 40 sipariş, 33 fatura)
-   ├─ 03_business_queries.sql      11 iş sorgusu (ciro, stok, geciken işler, filo …)
+   ├─ 01_schema_ddl.sql            8 tables, CHECK/FK/index, 19 triggers, 1 procedure, 4 views
+   ├─ 02_data_seed.sql             sample data (12 customers, 25 vehicles, 40 orders, 33 invoices)
+   ├─ 03_business_queries.sql      11 business queries
    └─ tests/
-      ├─ test_business_rules.sql   BR-01…BR-14 ve D1…D10 için 131 otomatik test
-      └─ concurrency_demo.sql      "son fren balatası" senaryosu, iki Workbench sekmesiyle
+      ├─ test_business_rules.sql   131 automated tests for BR-01…BR-14 and D1…D10
+      └─ concurrency_demo.sql      last-brake-pad scenario in two Workbench sessions
 ```
 
-## Kendi bilgisayarında kurulum
+## Setup
 
-### 1. Gerekenler
+### 1. Requirements
 
-- **MySQL Server 8.0** (8.0.46 ile test edildi), InnoDB.
-- **MySQL Workbench** (ya da `mysql` komut satırı istemcisi).
+- **MySQL Server 8.0** (tested with 8.0.46), InnoDB.
+- **MySQL Workbench** or the `mysql` command-line client.
 
-### 2. Veritabanı, kullanıcı ve sunucu ayarı (bir kez, **root** ile)
+### 2. Database, user and server setting (once, as **root**)
 
-Workbench'te root bağlantısıyla aşağıdakini çalıştırın. Kullanıcı adını ve şifreyi kendiniz seçin; şifreyi hiçbir dosyaya yazmayın, repoya koymayın.
+Run the following as root. Choose your own user name and password; do not store the password in any repository file.
 
 ```sql
 CREATE DATABASE IF NOT EXISTS pitstop
     CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
-CREATE USER '<kendi_kullanici_adiniz>'@'localhost' IDENTIFIED BY '<kendi_sifreniz>';
-GRANT ALL PRIVILEGES ON pitstop.* TO '<kendi_kullanici_adiniz>'@'localhost';
+CREATE USER '<your_user>'@'localhost' IDENTIFIED BY '<your_password>';
+GRANT ALL PRIVILEGES ON pitstop.* TO '<your_user>'@'localhost';
 
--- Binary logging açıkken SUPER yetkisi olmayan bir kullanıcının trigger
--- oluşturabilmesi için gerekli (yoksa hata 1419 alırsınız).
+-- Required so that a non-SUPER user can create triggers while
+-- binary logging is enabled (otherwise error 1419).
 SET PERSIST log_bin_trust_function_creators = 1;
 ```
 
-Kontrol:
+Check:
 
 ```sql
-SELECT @@GLOBAL.log_bin_trust_function_creators;   -- 1 olmalı
+SELECT @@GLOBAL.log_bin_trust_function_creators;   -- must be 1
 ```
 
-Bundan sonra Workbench'te **kendi kullanıcınızla** `pitstop` veritabanına bağlanan yeni bir bağlantı oluşturun. Root ile çalışmak da olur, ama günlük işte gerekmez.
+Then create a Workbench connection to the `pitstop` database with this user.
 
-### 3. Şema ve örnek veri (bu sırayla)
+### 3. Schema and sample data (in this order)
 
-1. `sql/01_schema_ddl.sql` dosyasını açın ve **tamamını** çalıştırın (şimşek simgesi, *Execute all*).
-   Tabloları, trigger'ları ve view'ları sıfırdan kurar. Tekrar çalıştırılabilir; her çalıştırmada her şeyi silip yeniden oluşturur. "Unknown table" türünden `DROP … IF EXISTS` uyarıları normaldir.
-2. `sql/02_data_seed.sql` dosyasını açın ve tamamını çalıştırın.
-   Tabloları boşaltıp örnek veriyi baştan yükler; tekrar çalıştırılabilir.
+1. Open `sql/01_schema_ddl.sql` and run the whole file (*Execute all*).
+   It drops and recreates all tables, triggers and views, so it can be run repeatedly. `DROP … IF EXISTS` "Unknown table" warnings are expected.
+2. Open `sql/02_data_seed.sql` and run the whole file.
+   It empties the tables and reloads the sample data; it can be run repeatedly.
 
-Kontrol (12 / 40 / 33 görmelisiniz):
+Check (expected 12 / 40 / 33):
 
 ```sql
 SELECT (SELECT COUNT(*) FROM Customer)     AS customers,
@@ -78,35 +78,35 @@ SELECT (SELECT COUNT(*) FROM Customer)     AS customers,
        (SELECT COUNT(*) FROM Invoice)      AS invoices;
 ```
 
-Komut satırını tercih ederseniz (şifre sorulur):
+Command line (prompts for the password):
 
 ```
-mysql -u <kendi_kullanici_adiniz> -p pitstop < sql/01_schema_ddl.sql
-mysql -u <kendi_kullanici_adiniz> -p pitstop < sql/02_data_seed.sql
+mysql -u <your_user> -p pitstop < sql/01_schema_ddl.sql
+mysql -u <your_user> -p pitstop < sql/02_data_seed.sql
 ```
 
-### 4. İş sorguları
+### 4. Business queries
 
-`sql/03_business_queries.sql` dosyasını çalıştırın; her sorgu ayrı bir sonuç sekmesinde açılır. Her sorgunun üstündeki yorum hangi soruyu cevapladığını söyler. Q1, Q6 ve Q9 `CURDATE()` kullanır; örnek veri "bugün = 2026-11-19" varsayımıyla hazırlandı, bu yüzden başka bir günde bu sütunlar farklı görünür.
+Run `sql/03_business_queries.sql`; each query opens in its own result tab. Q1, Q6 and Q9 use `CURDATE()`. The sample data assumes today = 2026-11-19, so these columns differ on other days.
 
-### 5. Kural testleri
+### 5. Business-rule tests
 
-> **Dikkat:** test dosyası başta ve sonda bütün tabloları **boşaltır** (TRUNCATE). Testten sonra `02_data_seed.sql`'i yeniden çalıştırın.
+> **Note:** the test script empties all tables (TRUNCATE) at the start and at the end. Run `02_data_seed.sql` again afterwards.
 
-1. `sql/tests/test_business_rules.sql` dosyasını tamamen çalıştırın.
-2. Sonuç sekmelerinden ilki özettir: `tests = 131, passed = 131, failed = 0` görmelisiniz. İkincisi tüm testlerin listesidir.
-3. Veriyi geri yüklemek için `sql/02_data_seed.sql`'i çalıştırın.
+1. Run the whole `sql/tests/test_business_rules.sql`.
+2. The first result tab is the summary: `tests = 131, passed = 131, failed = 0`. The second lists every test.
+3. Run `sql/02_data_seed.sql` to restore the data.
 
-Beklenen hatalar (ör. `BR-01: insufficient stock`) test aracı tarafından yakalanır, bu yüzden script durmadan sonuna kadar gider.
+Expected errors (e.g. `BR-01: insufficient stock`) are caught by the test harness, so the script runs to the end.
 
-### 6. Eşzamanlılık demosu (sunum için)
+### 6. Concurrency demo
 
-`sql/tests/concurrency_demo.sql` **tek seferde çalıştırılmaz.** Aynı sunucuya iki Workbench sorgu sekmesi açın (TAB A ve TAB B) ve dosyadaki adımları, başlıkta yazan sekmede tek tek `Ctrl+Enter` ile çalıştırın. Bekleyen sorgu kilit beklemesidir; sonraki adımı ~50 saniye içinde diğer sekmede çalıştırın. Demodan sonra `02_data_seed.sql` ile veriyi temizleyin.
+`sql/tests/concurrency_demo.sql` is **not** run as a whole. Open two Workbench query tabs on the same server (TAB A and TAB B) and run each step with `Ctrl+Enter` in the tab named in its header. A waiting query is a lock wait; run the next step in the other tab within ~50 seconds. Afterwards, restore the data with `02_data_seed.sql`.
 
-## Bilinmesi gerekenler
+## Notes
 
-- **Hata mesajları kural koduyla başlar:** `BR-03: invalid status transition`, `D10: invoices cannot be deleted` gibi. Kodların anlamı raporun 1.4 bölümünde (BR-xx) ve `docs/DEVIATIONS.md`'de (Dx).
-- **Sipariş ve fatura silinmez.** Vazgeçilen sipariş `Cancelled` yapılır (parçalar stoka döner); fatura yasal kayıttır. Veriyi sıfırlamanın yolu `02_data_seed.sql`'dir.
-- **Tablo adlarının büyük/küçük harfi:** Windows'ta MySQL tablo adlarını küçük harfle saklar (`serviceorder`), Linux'ta harfe duyarlıdır. Script'ler adları her yerde aynı yazdığı için (`ServiceOrder`) her iki ortamda da çalışır. Test #72 yalnızca Windows/büyük-küçük harf duyarsız kurulumlarda anlamlıdır.
-- **Saat dilimi:** BR-13 (`estimated_delivery_date ≥ DATE(check_in_at)`) oturumun saat dilimine göre hesaplanır. Sunucu ve uygulama Türkiye saatinde çalışmalıdır.
-- **Gizli bilgiler:** bağlantı bilgisi ya da şifre gerekiyorsa kökte bir `.env` dosyasına yazın; `.env` git'e gönderilmez.
+- **Error messages start with the rule code**, e.g. `BR-03: invalid status transition`, `D10: invoices cannot be deleted`. BR-xx codes are defined in report section 1.4, Dx codes in `docs/DEVIATIONS.md`.
+- **Orders and invoices are never deleted.** An abandoned order is set to `Cancelled` (its parts return to stock); an invoice is a legal record. Use `02_data_seed.sql` to reset the data.
+- **Table name case:** on Windows, MySQL stores table names in lower case (`serviceorder`); on Linux names are case-sensitive. The scripts use the same spelling everywhere (`ServiceOrder`), so they run on both. Test #72 is meaningful only on Windows or other case-insensitive setups.
+- **Time zone:** BR-13 (`estimated_delivery_date ≥ DATE(check_in_at)`) is evaluated in the session time zone. The server and the application must use Türkiye time.
+- **Secrets:** connection details and passwords go into a `.env` file in the repository root; `.env` is git-ignored.
