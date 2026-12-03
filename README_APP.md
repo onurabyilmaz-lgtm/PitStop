@@ -43,7 +43,7 @@ Writes `api/accounts.json` (git-ignored): `advisor`, `manager`, `warehouse`, `ac
 
 ```powershell
 .venv\Scripts\python -m uvicorn app.main:app --app-dir api --port 8000
-.venv\Scripts\python clientun_client.py
+.venv\Scripts\python client\run_client.py
 ```
 
 `client/run_client.py` starts Streamlit from the `client` folder so that `client/.streamlit/config.toml` (the theme) is used.
