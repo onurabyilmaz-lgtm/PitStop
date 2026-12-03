@@ -1,2 +1,9 @@
 .env
 pitstop-sohbet*
+
+# Application tier
+.venv/
+api/accounts.json
+__pycache__/
+.pytest_cache/
+.superpowers/
