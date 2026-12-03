@@ -75,3 +75,18 @@ def set_status(client, h, order_id: int, *statuses: str):
         r = client.patch(f"/orders/{order_id}/status", json={"status": s}, headers=h)
         assert r.status_code == 200, r.text
     return r.json() if r is not None else None
+
+
+def ready_order_with_lines(client, h, fleet: bool = False, hours: float = 1.5,
+                           part_price: float = 250.0, part_qty: int = 3) -> dict:
+    """Open order + 1 labor line (lead) + 1 part line, walked to Ready. Returns order_detail."""
+    o = fresh_order(client, h, fleet=fleet)
+    oid = o["order"]["order_id"]
+    r = client.post(f"/orders/{oid}/labor", headers=h, json={
+        "technician_id": o["order"]["lead_technician_id"], "operation_name": "Engine diagnostics",
+        "operation_category": "Engine", "duration_hours": hours})
+    assert r.status_code == 201, r.text
+    p = new_part(client, h, stock=50, price=part_price)
+    r = client.post(f"/orders/{oid}/parts", headers=h, json={"part_id": p["part_id"], "quantity_used": part_qty})
+    assert r.status_code == 201, r.text
+    return set_status(client, h, oid, "In Progress", "Testing", "Ready")

@@ -203,3 +203,8 @@ class PartLineIn(Strict):
 
 class PartLinePatch(Strict):
     quantity_used: int = Field(gt=0, le=10_000)
+
+
+# --- Invoice ----------------------------------------------------------------
+class PaymentIn(Strict):
+    payment_method: PaymentMethod
