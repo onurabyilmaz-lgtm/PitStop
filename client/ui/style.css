@@ -37,7 +37,7 @@
 /* ---- Streamlit chrome ---------------------------------------------------------- */
 [data-testid="stAppDeployButton"], [data-testid="stDecoration"] { display: none !important; }
 [data-testid="stHeader"] { background: transparent; }
-[data-testid="stMainBlockContainer"] { padding-top: 2.2rem; max-width: 1440px; }
+[data-testid="stMainBlockContainer"] { padding: 2.2rem 2.5rem 3rem; max-width: 1480px; }
 [data-testid="stSidebar"] [data-testid="stSidebarNavSeparator"] { border-color: #2E323A; }
 [data-testid="stSidebarNav"] a span { font-weight: 500; }
 
@@ -199,3 +199,10 @@
 .who { border: 1px solid #2E323A; border-radius: var(--radius); padding: .65rem .75rem; background: #1D2026; }
 .who__name { color: #F4F4F1; font-weight: 600; font-size: .92rem; }
 .who__role { color: #A7AAB2; font-size: .78rem; margin-top: .1rem; }
+
+/* ---- Clickable result list (customers) ------------------------------------------------------- */
+.st-key-cust_list button { justify-content: flex-start; text-align: left; padding: .55rem .75rem; min-height: 3.1rem;
+                           border-radius: 8px; }
+.st-key-cust_list button > div, .st-key-cust_list button > div > span { justify-content: flex-start; width: 100%; }
+.st-key-cust_list button p { text-align: left; line-height: 1.35; margin: 0; }
+.st-key-cust_list button[kind="tertiary"]:hover { background: #EFEEE9; }

@@ -42,7 +42,7 @@ def login_view() -> None:
         with st.form("login", border=False):
             username = st.text_input("Username", autocomplete="username")
             password = st.text_input("Password", type="password", autocomplete="current-password")
-            submitted = st.form_submit_button("Sign in", type="primary", use_container_width=True)
+            submitted = st.form_submit_button("Sign in", type="primary", width="stretch")
         if submitted:
             if not username or not password:
                 st.error("Enter your username and password.", icon=":material/error:")
@@ -106,7 +106,7 @@ st.logo(str(HERE / "static" / "logo.svg"), size="large", icon_image=str(HERE / "
 with st.sidebar:
     st.html(f'<div class="who"><div class="who__name">{c.escape(user.get("display_name", ""))}</div>'
             f'<div class="who__role">{c.escape(c.role_label(role))}</div></div>')
-    if st.button("Sign out", icon=":material/logout:", use_container_width=True):
+    if st.button("Sign out", icon=":material/logout:", width="stretch"):
         logout()
 
 nav.run()
