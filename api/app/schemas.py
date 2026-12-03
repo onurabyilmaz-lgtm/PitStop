@@ -139,3 +139,41 @@ class PartPatch(Strict):
 
 class StockIn(Strict):
     quantity: int = Field(gt=0, le=100_000)
+
+
+# --- Service order ----------------------------------------------------------
+class OrderIn(Strict):
+    vehicle_id: int
+    lead_technician_id: int
+    order_type: OrderType
+    estimated_delivery_date: date
+    intake_mileage: int = Field(ge=0)
+    customer_complaint: str | None = None
+    insurance_company: str | None = Field(default=None, max_length=80)
+    insurance_claim_no: str | None = Field(default=None, max_length=30)
+
+    @field_validator("customer_complaint", "insurance_company", "insurance_claim_no", mode="before")
+    @classmethod
+    def _blank_is_null(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
+
+
+class OrderPatch(Strict):
+    estimated_delivery_date: date | None = None
+    intake_mileage: int | None = Field(default=None, ge=0)
+    customer_complaint: str | None = None
+    insurance_company: str | None = Field(default=None, max_length=80)
+    insurance_claim_no: str | None = Field(default=None, max_length=30)
+
+    @field_validator("customer_complaint", "insurance_company", "insurance_claim_no", mode="before")
+    @classmethod
+    def _blank_is_null(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
+
+
+class StatusIn(Strict):
+    status: OrderStatus
+
+
+class LeadIn(Strict):
+    technician_id: int
