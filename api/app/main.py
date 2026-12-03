@@ -3,11 +3,11 @@ from fastapi import FastAPI
 
 from .db import fetch_one
 from .errors import install_handlers
-from .routers import auth, customers, vehicles
+from .routers import auth, customers, parts, technicians, vehicles
 
 app = FastAPI(title="PitStop API", version="1.0.0")
 install_handlers(app)
-for r in (auth, customers, vehicles):
+for r in (auth, customers, vehicles, technicians, parts):
     app.include_router(r.router)
 
 

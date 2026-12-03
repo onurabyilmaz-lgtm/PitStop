@@ -97,3 +97,45 @@ class VehiclePatch(Strict):
     @classmethod
     def _plate(cls, v: str | None) -> str | None:
         return None if v is None else VehicleIn._plate(v)
+
+
+# --- Technician -------------------------------------------------------------
+class TechnicianIn(Strict):
+    first_name: str = Field(min_length=1, max_length=50)
+    last_name: str = Field(min_length=1, max_length=50)
+    specialty: Specialty
+    hourly_rate: Decimal = Field(gt=0, max_digits=8, decimal_places=2)
+    hire_date: date
+    is_active: bool = True
+
+
+class TechnicianPatch(Strict):
+    first_name: str | None = Field(default=None, min_length=1, max_length=50)
+    last_name: str | None = Field(default=None, min_length=1, max_length=50)
+    specialty: Specialty | None = None
+    hourly_rate: Decimal | None = Field(default=None, gt=0, max_digits=8, decimal_places=2)
+    hire_date: date | None = None
+    is_active: bool | None = None
+
+
+# --- Spare part -------------------------------------------------------------
+class PartIn(Strict):
+    part_code: str = Field(min_length=1, max_length=20)
+    part_name: str = Field(min_length=1, max_length=100)
+    category: PartCategory
+    unit_price: Decimal = Field(ge=0, max_digits=10, decimal_places=2)
+    stock_quantity: int = Field(default=0, ge=0)
+    critical_stock_threshold: int = Field(default=5, ge=0)
+
+
+class PartPatch(Strict):
+    """Stock is not editable here: it changes only through stock-in and order lines (BR-05, BR-07)."""
+    part_code: str | None = Field(default=None, min_length=1, max_length=20)
+    part_name: str | None = Field(default=None, min_length=1, max_length=100)
+    category: PartCategory | None = None
+    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
+    critical_stock_threshold: int | None = Field(default=None, ge=0)
+
+
+class StockIn(Strict):
+    quantity: int = Field(gt=0, le=100_000)
