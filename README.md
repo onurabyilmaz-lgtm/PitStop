@@ -7,7 +7,7 @@ PitStop stores the daily operations of an independent car workshop in a single M
 - Design report: [`docs/Squad_12_Assigment1.pdf`](docs/Squad_12_Assigment1.pdf)
 - Implementation plan: [`docs/PLAN.md`](docs/PLAN.md)
 - Deviations from the report: [`docs/DEVIATIONS.md`](docs/DEVIATIONS.md)
-- Test results (131/131 PASS): [`docs/TEST_RESULTS.md`](docs/TEST_RESULTS.md)
+- Test results (199/199 PASS): [`docs/TEST_RESULTS.md`](docs/TEST_RESULTS.md)
 
 Next phase: FastAPI backend and Streamlit UI (three-tier architecture, report 2.1).
 
@@ -21,14 +21,14 @@ PitStop/
 ├─ docs/
 │  ├─ Squad_12_Assigment1.pdf      design report (Assignment 1)
 │  ├─ PLAN.md                      phases, rules, trigger algorithms
-│  ├─ DEVIATIONS.md                deviations from the report (D1–D11 and approved additions)
+│  ├─ DEVIATIONS.md                deviations from the report (D1–D22 and approved additions)
 │  └─ TEST_RESULTS.md              business-rule test results
 └─ sql/
    ├─ 01_schema_ddl.sql            8 tables, CHECK/FK/index, 19 triggers, 1 procedure, 4 views
    ├─ 02_data_seed.sql             sample data (12 customers, 25 vehicles, 40 orders, 33 invoices)
    ├─ 03_business_queries.sql      11 business queries
    └─ tests/
-      ├─ test_business_rules.sql   131 automated tests for BR-01…BR-14 and D1…D10
+      ├─ test_business_rules.sql   199 automated tests for BR-01…BR-14, D1…D10 and D12…D22
       └─ concurrency_demo.sql      last-brake-pad scenario in two Workbench sessions
 ```
 
@@ -94,7 +94,7 @@ Run `sql/03_business_queries.sql`; each query opens in its own result tab. Q1, Q
 > **Note:** the test script empties all tables (TRUNCATE) at the start and at the end. Run `02_data_seed.sql` again afterwards.
 
 1. Run the whole `sql/tests/test_business_rules.sql`.
-2. The first result tab is the summary: `tests = 131, passed = 131, failed = 0`. The second lists every test.
+2. The first result tab is the summary: `tests = 199, passed = 199, failed = 0`. The second lists every test.
 3. Run `sql/02_data_seed.sql` to restore the data.
 
 Expected errors (e.g. `BR-01: insufficient stock`) are caught by the test harness, so the script runs to the end.

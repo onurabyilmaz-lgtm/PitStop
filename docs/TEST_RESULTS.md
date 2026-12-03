@@ -3,16 +3,16 @@
 | | |
 |---|---|
 | Script | `sql/tests/test_business_rules.sql` |
-| Run | 2026-11-19, MySQL 8.0.46, database `pitstop` (via DBHub MCP, section by section in file order) |
-| Schema | `sql/01_schema_ddl.sql` at commit `0fb6f00` (Phase 3) |
-| Result | **131 tests · 131 PASS · 0 FAIL** |
+| Run | 2026-12-03, MySQL 8.0.46, database `pitstop`, account `claude_dev` (via DBHub MCP, in file order) |
+| Schema | `sql/01_schema_ddl.sql` with the data-quality rules D12–D22 (on top of commit `893bfb0`) |
+| Result | **199 tests · 199 PASS · 0 FAIL** (131 rule tests + 68 data-quality tests) |
 
 ## How the tests work
 
 - The script empties every table with `TRUNCATE` at the start and at the end. Orders and invoices cannot be deleted (D1, D10), and `TRUNCATE` does not fire DELETE triggers. **Any existing data is lost**; run `02_data_seed.sql` again afterwards.
 - Each statement runs through a small harness (`zz_expect_ok`, `zz_expect_error`, `zz_check`). The harness catches the error and records PASS/FAIL in `zz_test_result`. It removes itself at the end.
 - **Rule-coded errors** must start with the rule code (`BR-xx:` / `Dx:`).
-- **CHECK-backed rules** (BR-08 cap, BR-10, BR-13) expect the named CHECK constraint, for example `Check constraint 'chk_orderlabor_discount' is violated.`, because MySQL raises its own message for CHECK constraints.
+- **CHECK-backed rules** (BR-08 cap, BR-10, BR-13, D12–D19, D21, D22) expect the named CHECK constraint, for example `Check constraint 'chk_orderlabor_discount' is violated.`, because MySQL raises its own message for CHECK constraints.
 - **Stock rules** compare `SparePart.stock_quantity` before and after each step, including after a rejected statement (InnoDB rolls back the failed statement together with its trigger effects).
 - All test rows use explicit ids, so the run is deterministic.
 
@@ -44,8 +44,19 @@ Each rule has at least one valid and one invalid case. For rules that are pure s
 | D6 | 8 | 8 | 0 | new lead, labor line, lead change on active **and Ready** orders, Technician BU deactivation |
 | D7 | 4 | 4 | 0 | rate and price copied when missing, explicit values kept |
 | D8 | 6 | 6 | 0 | editable in Ready, locked when Delivered or Cancelled (no second stock return) |
-| D9 | 5 | 5 | 0 | insert, update, duplicate in another format |
+| D9 | 5 | 5 | 0 | insert, update, duplicate in another format (update test uses `' 06 xyz 99 '` since D14) |
 | D10 | 10 | 10 | 0 | header immutable, no revert, no delete, payment method required on insert and update, paid_at default |
+| D12 | 6 | 6 | 0 | Damage Repair with `''`, `' '`, a TAB insurer and a newline claim number; blank insurer on a Repair order; valid insurer |
+| D13 | 17 | 17 | 0 | blank names (customer, technician), company name, part name, brand, model, each also with TAB / newline only; valid technician and part |
+| D14 | 11 | 11 | 0 | TAB / dash / dot normalized, duplicate, `X`, spaces, province 00 and 82, 4 letters, boundary 81A1234, update to spaces |
+| D15 | 8 | 8 | 0 | `+90` normalized, duplicates with and without spaces, letters, 10 digits, normalization on update |
+| D16 | 3 | 3 | 0 | letters, 3 digits, 10-digit tax number accepted |
+| D17 | 3 | 3 | 0 | no `@`, no dot in domain, sub-domains accepted |
+| D18 | 3 | 3 | 0 | lower case, symbols, VIN with I/O/Q accepted |
+| D19 | 8 | 8 | 0 | delivery before check-in (open order and on delivery), payment before invoice, estimated delivery 366 days and 2099 rejected, 365 days accepted; valid payment and delivery |
+| D20 | 3 | 3 | 0 | check-in +2 h rejected, +30 min accepted, invoice tomorrow rejected |
+| D21 | 3 | 3 | 0 | 2,000,001 rejected, 2,000,000 accepted, update to 9,000,000 rejected |
+| D22 | 3 | 3 | 0 | 18 and 37.5 rejected, 10 accepted |
 
 ## D3 hand calculations
 
@@ -61,6 +72,16 @@ Under the earlier formula (rounding only at the end), invoice 2 would have shown
 
 - **Concurrency.** Two sessions adding the last part at the same moment (report 3.4) cannot be tested in a single session. The trigger reads the part row with `FOR UPDATE`, and `CHECK stock_quantity >= 0` is the second line of defense.
 - **BR-05 warning and the BR-08 fleet default.** Both are application-tier by design; the database side is covered (`v_critical_stock`, discount cap).
+- **D20 uses the server clock.** Tests #183, #184 and #192 compute their times with `NOW()`, so they stay valid on any run date. The seed and all other tests use fixed past dates.
+
+## Attack and volume tests (2026-12-03)
+
+| Script | Result |
+|---|---|
+| `sql/tests/04_attack_tests.sql` | 41 attacks: **31 rejected, 10 accepted** (before D12–D22: 8 / 33). The open cases and their reasons are listed in `docs/DEVIATIONS.md`, section 2. |
+| `sql/tests/05_volume_test.sql` | 3000 full service cycles through all triggers in 19.8 s; stock consistent (6000 deducted = 6000 used); 3000 unique valid plates `34A0001`…`34C1000`; `v_invoice_summary` over 3033 invoices in 22 ms, single invoice by number via `uq_invoice_number` (`const`). |
+
+Both scripts leave test rows behind; `02_data_seed.sql` was run afterwards to restore the sample data (12 customers, 25 vehicles, 40 orders, 33 invoices).
 
 ## All tests
 
@@ -70,7 +91,7 @@ Under the earlier formula (rounding only at the end), invoice 2 would have shown
 | 2 | D9 | stored plate has no spaces and is upper case | value = 34ABC123 | 34ABC123 | PASS |
 | 3 | D9 | same plate in another format is a duplicate | error LIKE Duplicate entry '34ABC123'% | Duplicate entry '34ABC123' for key 'vehicle.uq_vehicle_plate' | PASS |
 | 4 | D9 | plate normalized on update | no error | no error | PASS |
-| 5 | D9 | updated plate normalized | value = 06XYZ9 | 06XYZ9 | PASS |
+| 5 | D9 | updated plate normalized | value = 06XYZ99 | 06XYZ99 | PASS |
 | 6 | BR-13 | estimated delivery on the check-in day | no error | no error | PASS |
 | 7 | BR-13 | estimated delivery before check-in | error LIKE Check constraint 'chk_serviceorder_est_delivery'% | Check constraint 'chk_serviceorder_est_delivery' is violated. | PASS |
 | 8 | BR-10 | Damage Repair without insurance data | error LIKE Check constraint 'chk_serviceorder_insurance'% | Check constraint 'chk_serviceorder_insurance' is violated. | PASS |
@@ -197,3 +218,71 @@ Under the earlier formula (rounding only at the end), invoice 2 would have shown
 | 129 | BR-06 | invoice for an order with only part lines | no error | no error | PASS |
 | 130 | BR-05 | v_critical_stock lists stock = threshold | value = 1 | 1 | PASS |
 | 131 | BR-05 | v_critical_stock skips stock above threshold | value = 0 | 0 | PASS |
+| 132 | D15 | customer with a +90 phone number | no error | no error | PASS |
+| 133 | D15 | phone stored as 0 + 10 digits | value = 05551234567 | 05551234567 | PASS |
+| 134 | D15 | same phone with spaces is a duplicate | error LIKE Duplicate entry '05551234567'% | Duplicate entry '05551234567' for key 'customer.uq_customer_phone' | PASS |
+| 135 | D15 | same phone without spaces is a duplicate | error LIKE Duplicate entry '05551234567'% | Duplicate entry '05551234567' for key 'customer.uq_customer_phone' | PASS |
+| 136 | D15 | letters instead of a phone number | error LIKE Check constraint 'chk_customer_phone'% | Check constraint 'chk_customer_phone' is violated. | PASS |
+| 137 | D15 | phone with 10 digits and no leading 0 | error LIKE Check constraint 'chk_customer_phone'% | Check constraint 'chk_customer_phone' is violated. | PASS |
+| 138 | D15 | phone normalized on update | no error | no error | PASS |
+| 139 | D15 | updated phone normalized | value = 05557654321 | 05557654321 | PASS |
+| 140 | D16 | letters instead of a national ID | error LIKE Check constraint 'chk_customer_national_id'% | Check constraint 'chk_customer_national_id' is violated. | PASS |
+| 141 | D16 | national ID with 3 digits | error LIKE Check constraint 'chk_customer_national_id'% | Check constraint 'chk_customer_national_id' is violated. | PASS |
+| 142 | D16 | fleet customer with a 10-digit tax number | no error | no error | PASS |
+| 143 | D17 | e-mail without @ | error LIKE Check constraint 'chk_customer_email'% | Check constraint 'chk_customer_email' is violated. | PASS |
+| 144 | D17 | e-mail without a dot in the domain | error LIKE Check constraint 'chk_customer_email'% | Check constraint 'chk_customer_email' is violated. | PASS |
+| 145 | D17 | e-mail with sub-domains | no error | no error | PASS |
+| 146 | D13 | customer first name of spaces | error LIKE Check constraint 'chk_customer_first_name'% | Check constraint 'chk_customer_first_name' is violated. | PASS |
+| 147 | D13 | customer last name empty | error LIKE Check constraint 'chk_customer_last_name'% | Check constraint 'chk_customer_last_name' is violated. | PASS |
+| 148 | D13 | fleet company name of spaces | error LIKE Check constraint 'chk_customer_company_name'% | Check constraint 'chk_customer_company_name' is violated. | PASS |
+| 149 | D13 | individual with an empty company name | error LIKE Check constraint 'chk_customer_company_name'% | Check constraint 'chk_customer_company_name' is violated. | PASS |
+| 150 | D13 | technician first name of spaces | error LIKE Check constraint 'chk_technician_first_name'% | Check constraint 'chk_technician_first_name' is violated. | PASS |
+| 151 | D13 | technician last name empty | error LIKE Check constraint 'chk_technician_last_name'% | Check constraint 'chk_technician_last_name' is violated. | PASS |
+| 152 | D13 | technician with real names | no error | no error | PASS |
+| 153 | D13 | part name of spaces | error LIKE Check constraint 'chk_sparepart_part_name'% | Check constraint 'chk_sparepart_part_name' is violated. | PASS |
+| 154 | D13 | part with a real name | no error | no error | PASS |
+| 155 | D13 | customer first name of a TAB only | error LIKE Check constraint 'chk_customer_first_name'% | Check constraint 'chk_customer_first_name' is violated. | PASS |
+| 156 | D13 | customer last name of a newline only | error LIKE Check constraint 'chk_customer_last_name'% | Check constraint 'chk_customer_last_name' is violated. | PASS |
+| 157 | D13 | fleet company name of TAB and newline | error LIKE Check constraint 'chk_customer_company_name'% | Check constraint 'chk_customer_company_name' is violated. | PASS |
+| 158 | D13 | technician first name of TAB, space and newline | error LIKE Check constraint 'chk_technician_first_name'% | Check constraint 'chk_technician_first_name' is violated. | PASS |
+| 159 | D13 | part name of TABs only | error LIKE Check constraint 'chk_sparepart_part_name'% | Check constraint 'chk_sparepart_part_name' is violated. | PASS |
+| 160 | D14 | plate with TAB, dash and dot is normalized | no error | no error | PASS |
+| 161 | D14 | stored plate has only upper-case letters and digits | value = 34DQ123 | 34DQ123 | PASS |
+| 162 | D14 | same plate with dashes is a duplicate | error LIKE Duplicate entry '34DQ123'% | Duplicate entry '34DQ123' for key 'vehicle.uq_vehicle_plate' | PASS |
+| 163 | D14 | plate of one letter | error LIKE Check constraint 'chk_vehicle_plate'% | Check constraint 'chk_vehicle_plate' is violated. | PASS |
+| 164 | D14 | plate of spaces only | error LIKE Check constraint 'chk_vehicle_plate'% | Check constraint 'chk_vehicle_plate' is violated. | PASS |
+| 165 | D14 | province code 00 | error LIKE Check constraint 'chk_vehicle_plate'% | Check constraint 'chk_vehicle_plate' is violated. | PASS |
+| 166 | D14 | province code 82 | error LIKE Check constraint 'chk_vehicle_plate'% | Check constraint 'chk_vehicle_plate' is violated. | PASS |
+| 167 | D14 | four letters in the plate | error LIKE Check constraint 'chk_vehicle_plate'% | Check constraint 'chk_vehicle_plate' is violated. | PASS |
+| 168 | D14 | boundary plate: province 81, 1 letter, 4 digits | no error | no error | PASS |
+| 169 | D14 | boundary plate stored | value = 81A1234 | 81A1234 | PASS |
+| 170 | D14 | plate updated to spaces only | error LIKE Check constraint 'chk_vehicle_plate'% | Check constraint 'chk_vehicle_plate' is violated. | PASS |
+| 171 | D18 | lower-case VIN | error LIKE Check constraint 'chk_vehicle_vin_format'% | Check constraint 'chk_vehicle_vin_format' is violated. | PASS |
+| 172 | D18 | VIN of spaces and symbols (17 characters) | error LIKE Check constraint 'chk_vehicle_vin_format'% | Check constraint 'chk_vehicle_vin_format' is violated. | PASS |
+| 173 | D18 | VIN containing I, O and Q is accepted | no error | no error | PASS |
+| 174 | D13 | empty vehicle brand | error LIKE Check constraint 'chk_vehicle_brand'% | Check constraint 'chk_vehicle_brand' is violated. | PASS |
+| 175 | D13 | vehicle model of spaces | error LIKE Check constraint 'chk_vehicle_model'% | Check constraint 'chk_vehicle_model' is violated. | PASS |
+| 176 | D13 | vehicle brand of a TAB only | error LIKE Check constraint 'chk_vehicle_brand'% | Check constraint 'chk_vehicle_brand' is violated. | PASS |
+| 177 | D12 | Damage Repair with empty insurer and claim number | error LIKE Check constraint 'chk_serviceorder_insurance'% | Check constraint 'chk_serviceorder_insurance' is violated. | PASS |
+| 178 | D12 | Damage Repair with insurer and claim number of spaces | error LIKE Check constraint 'chk_serviceorder_insurance'% | Check constraint 'chk_serviceorder_insurance' is violated. | PASS |
+| 179 | D12 | Repair order with a blank insurer | error LIKE Check constraint 'chk_serviceorder_insurance'% | Check constraint 'chk_serviceorder_insurance' is violated. | PASS |
+| 180 | D12 | Damage Repair with a TAB as insurer | error LIKE Check constraint 'chk_serviceorder_insurance'% | Check constraint 'chk_serviceorder_insurance' is violated. | PASS |
+| 181 | D12 | Damage Repair with a newline as claim number | error LIKE Check constraint 'chk_serviceorder_insurance'% | Check constraint 'chk_serviceorder_insurance' is violated. | PASS |
+| 182 | D12 | Damage Repair with real insurer and claim number | no error | no error | PASS |
+| 183 | D20 | check-in 2 hours in the future | error LIKE D20:% | D20: check-in time cannot be in the future | PASS |
+| 184 | D20 | check-in 30 minutes ahead is within the tolerance | no error | no error | PASS |
+| 185 | D21 | intake mileage above 2,000,000 km | error LIKE Check constraint 'chk_serviceorder_mileage'% | Check constraint 'chk_serviceorder_mileage' is violated. | PASS |
+| 186 | D21 | intake mileage of exactly 2,000,000 km | no error | no error | PASS |
+| 187 | D21 | mileage raised above 2,000,000 km on update | error LIKE Check constraint 'chk_serviceorder_mileage'% | Check constraint 'chk_serviceorder_mileage' is violated. | PASS |
+| 188 | D19 | delivery time before check-in on an open order | error LIKE Check constraint 'chk_serviceorder_delivered_after_checkin'% | Check constraint 'chk_serviceorder_delivered_after_checkin' is violated. | PASS |
+| 189 | D19 | estimated delivery 366 days after check-in | error LIKE Check constraint 'chk_serviceorder_est_delivery'% | Check constraint 'chk_serviceorder_est_delivery' is violated. | PASS |
+| 190 | D19 | estimated delivery exactly 365 days after check-in | no error | no error | PASS |
+| 191 | D19 | estimated delivery moved to 2099 on update | error LIKE Check constraint 'chk_serviceorder_est_delivery'% | Check constraint 'chk_serviceorder_est_delivery' is violated. | PASS |
+| 192 | D20 | invoice dated tomorrow | error LIKE D20:% | D20: invoice date cannot be in the future | PASS |
+| 193 | D22 | VAT rate 18 is not a valid rate | error LIKE Check constraint 'chk_invoice_tax_rate'% | Check constraint 'chk_invoice_tax_rate' is violated. | PASS |
+| 194 | D22 | VAT rate 37.5 is not a valid rate | error LIKE Check constraint 'chk_invoice_tax_rate'% | Check constraint 'chk_invoice_tax_rate' is violated. | PASS |
+| 195 | D22 | invoice with the reduced VAT rate 10 (past date, D20) | no error | no error | PASS |
+| 196 | D19 | payment time before the invoice date | error LIKE Check constraint 'chk_invoice_paid_after_issued'% | Check constraint 'chk_invoice_paid_after_issued' is violated. | PASS |
+| 197 | D19 | payment after the invoice date | no error | no error | PASS |
+| 198 | D19 | delivery time before check-in | error LIKE Check constraint 'chk_serviceorder_delivered_after_checkin'% | Check constraint 'chk_serviceorder_delivered_after_checkin' is violated. | PASS |
+| 199 | D19 | delivery after check-in | no error | no error | PASS |

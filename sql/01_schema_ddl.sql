@@ -36,7 +36,9 @@ CREATE TABLE Customer (
     first_name             VARCHAR(50)                  NOT NULL,
     last_name              VARCHAR(50)                  NOT NULL,
     company_name           VARCHAR(120)                 NULL,
-    phone_number           VARCHAR(15)                  NOT NULL,
+    -- D15: 20 characters so formatted input ('+90 (555) 900 00 01') fits before
+    -- trg_customer_bi normalizes it; chk_customer_phone checks the stored 11 digits
+    phone_number           VARCHAR(20)                  NOT NULL,
     email                  VARCHAR(100)                 NULL,
     national_id_or_tax_no  VARCHAR(11)                  NOT NULL,
     created_at             TIMESTAMP                    NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -45,7 +47,18 @@ CREATE TABLE Customer (
     CONSTRAINT uq_customer_email       UNIQUE (email),
     CONSTRAINT uq_customer_national_id UNIQUE (national_id_or_tax_no),
     -- Fleet customers must have a company name
-    CONSTRAINT chk_customer_fleet_company CHECK (customer_type <> 'Fleet' OR company_name IS NOT NULL)
+    CONSTRAINT chk_customer_fleet_company CHECK (customer_type <> 'Fleet' OR company_name IS NOT NULL),
+    -- D13: names contain a non-whitespace character (TAB/newline only counts as blank);
+    --      company name is NULL or not blank in the same sense
+    CONSTRAINT chk_customer_first_name   CHECK (REGEXP_LIKE(first_name, '[^[:space:]]')),
+    CONSTRAINT chk_customer_last_name    CHECK (REGEXP_LIKE(last_name, '[^[:space:]]')),
+    CONSTRAINT chk_customer_company_name CHECK (company_name IS NULL OR REGEXP_LIKE(company_name, '[^[:space:]]')),
+    -- D15: phone stored as 0 + 10 digits (trg_customer_bi / _bu normalize it first)
+    CONSTRAINT chk_customer_phone        CHECK (REGEXP_LIKE(phone_number, '^0[0-9]{10}$')),
+    -- D16: 11-digit national ID (TCKN) or 10-digit tax number (VKN)
+    CONSTRAINT chk_customer_national_id  CHECK (REGEXP_LIKE(national_id_or_tax_no, '^[0-9]{10,11}$')),
+    -- D17: simple e-mail shape (local@domain.tld), or no e-mail
+    CONSTRAINT chk_customer_email        CHECK (email IS NULL OR REGEXP_LIKE(email, '^[^@ ]+@[^@ ]+[.][^@ ]+$'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 2. Technician: workshop mechanics (BR-02 lead role, BR-09 specialty)
@@ -59,7 +72,10 @@ CREATE TABLE Technician (
     is_active      BOOLEAN                                             NOT NULL DEFAULT TRUE,
     CONSTRAINT pk_technician PRIMARY KEY (technician_id),
     -- Positive labor rate
-    CONSTRAINT chk_technician_hourly_rate CHECK (hourly_rate > 0)
+    CONSTRAINT chk_technician_hourly_rate CHECK (hourly_rate > 0),
+    -- D13: names are not blank (must contain a non-whitespace character; TAB or newline only is blank)
+    CONSTRAINT chk_technician_first_name  CHECK (REGEXP_LIKE(first_name, '[^[:space:]]')),
+    CONSTRAINT chk_technician_last_name   CHECK (REGEXP_LIKE(last_name, '[^[:space:]]'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 3. SparePart: parts catalog with current stock (BR-01, BR-05, BR-07)
@@ -76,7 +92,9 @@ CREATE TABLE SparePart (
     -- No negative prices or stock (stock check backs BR-01)
     CONSTRAINT chk_sparepart_unit_price CHECK (unit_price >= 0),
     CONSTRAINT chk_sparepart_stock      CHECK (stock_quantity >= 0),
-    CONSTRAINT chk_sparepart_threshold  CHECK (critical_stock_threshold >= 0)
+    CONSTRAINT chk_sparepart_threshold  CHECK (critical_stock_threshold >= 0),
+    -- D13: part name is not blank
+    CONSTRAINT chk_sparepart_part_name  CHECK (REGEXP_LIKE(part_name, '[^[:space:]]'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 4. Vehicle: one customer (especially a fleet) owns many vehicles
@@ -94,6 +112,16 @@ CREATE TABLE Vehicle (
     CONSTRAINT uq_vehicle_vin   UNIQUE (vin_number),
     -- Valid VIN length
     CONSTRAINT chk_vehicle_vin_length CHECK (CHAR_LENGTH(vin_number) = 17),
+    -- D18: VIN is 17 upper-case letters or digits ('c' = case-sensitive match;
+    -- I, O and Q are not excluded)
+    CONSTRAINT chk_vehicle_vin_format CHECK (REGEXP_LIKE(vin_number, '^[A-Z0-9]{17}$', 'c')),
+    -- D14: normalized Turkish plate: province 01-81, 1-3 letters, 2-4 digits
+    -- (trg_vehicle_bi / _bu normalize the plate first, D9)
+    CONSTRAINT chk_vehicle_plate CHECK (
+        REGEXP_LIKE(plate_number, '^(0[1-9]|[1-7][0-9]|8[01])[A-Z]{1,3}[0-9]{2,4}$', 'c')),
+    -- D13: brand and model are not blank
+    CONSTRAINT chk_vehicle_brand CHECK (REGEXP_LIKE(brand, '[^[:space:]]')),
+    CONSTRAINT chk_vehicle_model CHECK (REGEXP_LIKE(model, '[^[:space:]]')),
     -- Realistic model year (fixed upper bound, see D11)
     CONSTRAINT chk_vehicle_model_year CHECK (model_year BETWEEN 1980 AND 2027),
     CONSTRAINT fk_vehicle_customer FOREIGN KEY (customer_id)
@@ -116,16 +144,23 @@ CREATE TABLE ServiceOrder (
     status                   ENUM('Pending','In Progress','Testing','Ready','Delivered','Cancelled')
                                                                                           NOT NULL DEFAULT 'Pending',
     CONSTRAINT pk_serviceorder PRIMARY KEY (order_id),
-    -- BR-13: estimated delivery date not earlier than the check-in date
-    CONSTRAINT chk_serviceorder_est_delivery CHECK (estimated_delivery_date >= DATE(check_in_at)),
-    -- Valid odometer
-    CONSTRAINT chk_serviceorder_mileage CHECK (intake_mileage >= 0),
-    -- BR-10: Damage Repair records insurer and claim number
+    -- BR-13: estimated delivery not before the check-in date; D19: and at most 365 days after it
+    CONSTRAINT chk_serviceorder_est_delivery CHECK (
+        estimated_delivery_date BETWEEN DATE(check_in_at) AND DATE(check_in_at) + INTERVAL 365 DAY),
+    -- Valid odometer; D21: upper bound 2,000,000 km
+    CONSTRAINT chk_serviceorder_mileage CHECK (intake_mileage BETWEEN 0 AND 2000000),
+    -- BR-10: Damage Repair records insurer and claim number.
+    -- D12: both fields are NULL or contain a non-whitespace character, so '', '  ' or a TAB cannot satisfy BR-10.
     CONSTRAINT chk_serviceorder_insurance CHECK (
-        order_type <> 'Damage Repair'
-        OR (insurance_company IS NOT NULL AND insurance_claim_no IS NOT NULL)),
+            (insurance_company  IS NULL OR REGEXP_LIKE(insurance_company, '[^[:space:]]'))
+        AND (insurance_claim_no IS NULL OR REGEXP_LIKE(insurance_claim_no, '[^[:space:]]'))
+        AND (order_type <> 'Damage Repair'
+             OR (insurance_company IS NOT NULL AND insurance_claim_no IS NOT NULL))),
     -- Delivery time is recorded
     CONSTRAINT chk_serviceorder_delivered_at CHECK (status <> 'Delivered' OR delivered_at IS NOT NULL),
+    -- D19: a vehicle cannot leave before it arrived
+    CONSTRAINT chk_serviceorder_delivered_after_checkin CHECK (
+        delivered_at IS NULL OR delivered_at >= check_in_at),
     CONSTRAINT fk_serviceorder_vehicle FOREIGN KEY (vehicle_id)
         REFERENCES Vehicle (vehicle_id) ON DELETE RESTRICT ON UPDATE CASCADE,
     CONSTRAINT fk_serviceorder_technician FOREIGN KEY (lead_technician_id)
@@ -192,11 +227,13 @@ CREATE TABLE Invoice (
     -- One invoice per order (1 : 0..1)
     CONSTRAINT uq_invoice_order  UNIQUE (order_id),
     CONSTRAINT uq_invoice_number UNIQUE (invoice_number),
-    -- Valid VAT rate
-    CONSTRAINT chk_invoice_tax_rate CHECK (tax_rate BETWEEN 0 AND 100),
+    -- Valid VAT rate; D22: only the Turkish VAT rates 0, 1, 10 and 20
+    CONSTRAINT chk_invoice_tax_rate CHECK (tax_rate IN (0, 1, 10, 20)),
     -- A paid invoice records when and how (second line of defense behind D10 trigger)
     CONSTRAINT chk_invoice_paid_details CHECK (
         payment_status <> 'Paid' OR (paid_at IS NOT NULL AND payment_method IS NOT NULL)),
+    -- D19: an invoice cannot be paid before it was issued
+    CONSTRAINT chk_invoice_paid_after_issued CHECK (paid_at IS NULL OR paid_at >= issued_at),
     CONSTRAINT fk_invoice_serviceorder FOREIGN KEY (order_id)
         REFERENCES ServiceOrder (order_id) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
@@ -229,6 +266,36 @@ BEGIN
 END$$
 
 -- -----------------------------------------------------------------------------
+-- Customer
+-- -----------------------------------------------------------------------------
+
+-- D15: store phone numbers as 0 + 10 digits so that '0555 900 00 01',
+-- '05559000001' and '+90 555 900 0001' are one number for uq_customer_phone.
+-- Every non-digit is removed; a 12-digit number starting with the country
+-- code 90 becomes 0 + the last 10 digits. chk_customer_phone checks the result.
+CREATE TRIGGER trg_customer_bi BEFORE INSERT ON Customer
+FOR EACH ROW
+BEGIN
+    DECLARE v_phone VARCHAR(20);
+    SET v_phone = REGEXP_REPLACE(NEW.phone_number, '[^0-9]', '');
+    IF CHAR_LENGTH(v_phone) = 12 AND LEFT(v_phone, 2) = '90' THEN
+        SET v_phone = CONCAT('0', SUBSTRING(v_phone, 3));
+    END IF;
+    SET NEW.phone_number = v_phone;
+END$$
+
+CREATE TRIGGER trg_customer_bu BEFORE UPDATE ON Customer
+FOR EACH ROW
+BEGIN
+    DECLARE v_phone VARCHAR(20);
+    SET v_phone = REGEXP_REPLACE(NEW.phone_number, '[^0-9]', '');
+    IF CHAR_LENGTH(v_phone) = 12 AND LEFT(v_phone, 2) = '90' THEN
+        SET v_phone = CONCAT('0', SUBSTRING(v_phone, 3));
+    END IF;
+    SET NEW.phone_number = v_phone;
+END$$
+
+-- -----------------------------------------------------------------------------
 -- Technician
 -- -----------------------------------------------------------------------------
 
@@ -249,24 +316,26 @@ END$$
 -- Vehicle
 -- -----------------------------------------------------------------------------
 
--- D9: store plates without spaces and in upper case
+-- D9 (extended by D14): store plates in upper case with every character that
+-- is not a letter or a digit removed (spaces, TAB, '-', '.', ...).
+-- chk_vehicle_plate then checks the format of the normalized plate.
 CREATE TRIGGER trg_vehicle_bi BEFORE INSERT ON Vehicle
 FOR EACH ROW
 BEGIN
-    SET NEW.plate_number = UPPER(REPLACE(NEW.plate_number, ' ', ''));
+    SET NEW.plate_number = UPPER(REGEXP_REPLACE(NEW.plate_number, '[^[:alnum:]]', ''));
 END$$
 
 CREATE TRIGGER trg_vehicle_bu BEFORE UPDATE ON Vehicle
 FOR EACH ROW
 BEGIN
-    SET NEW.plate_number = UPPER(REPLACE(NEW.plate_number, ' ', ''));
+    SET NEW.plate_number = UPPER(REGEXP_REPLACE(NEW.plate_number, '[^[:alnum:]]', ''));
 END$$
 
 -- -----------------------------------------------------------------------------
 -- ServiceOrder
 -- -----------------------------------------------------------------------------
 
--- Order of checks: BR-03 (initial state), D6, BR-02, BR-14, BR-04
+-- Order of checks: BR-03 (initial state), D20, D6, BR-02, BR-14, BR-04
 CREATE TRIGGER trg_serviceorder_bi BEFORE INSERT ON ServiceOrder
 FOR EACH ROW
 BEGIN
@@ -282,6 +351,14 @@ BEGIN
     IF NEW.delivered_at IS NOT NULL THEN
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'BR-03: a new order cannot have a delivery time';
+    END IF;
+
+    -- D20: no check-in in the future (1 hour tolerance for clock skew).
+    -- A CHECK cannot use NOW(). Past times stay allowed (late data entry).
+    -- check_in_at is immutable afterwards (BR-03), so no update check is needed.
+    IF NEW.check_in_at > NOW() + INTERVAL 1 HOUR THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'D20: check-in time cannot be in the future';
     END IF;
 
     -- D6: the lead technician must be active
@@ -611,11 +688,18 @@ END$$
 -- Invoice
 -- -----------------------------------------------------------------------------
 
--- Order of checks: BR-03, BR-06, D10 payment method, then paid_at default
+-- Order of checks: D20, BR-03, BR-06, D10 payment method, then paid_at default
 CREATE TRIGGER trg_invoice_bi BEFORE INSERT ON Invoice
 FOR EACH ROW
 BEGIN
     DECLARE v_status VARCHAR(20);
+
+    -- D20: no invoice dated in the future (1 hour tolerance, as for check-in).
+    -- issued_at is immutable afterwards (D10), so no update check is needed.
+    IF NEW.issued_at > NOW() + INTERVAL 1 HOUR THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'D20: invoice date cannot be in the future';
+    END IF;
 
     SET v_status = (SELECT status FROM ServiceOrder WHERE order_id = NEW.order_id);
 

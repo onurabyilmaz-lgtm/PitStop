@@ -24,7 +24,10 @@ BEGIN
     INSERT INTO Customer (customer_id, first_name, last_name, phone_number, national_id_or_tax_no)
       VALUES (100000+i, CONCAT('Musteri',i), 'Hacim', CONCAT('0599 ', LPAD(i,7,'0')), LPAD(80000000000+i,11,'0'));
     INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type)
-      VALUES (100000+i, 100000+i, CONCAT('99V', LPAD(i,5,'0')), CONCAT('VOLVIN', LPAD(i,11,'0')), 'Fiat','Egea', 2015 + (i MOD 10), 'Diesel');
+      VALUES (100000+i, 100000+i,
+              -- valid plate format (D14): '34' + 1 letter + 4 digits, e.g. 34A0001 .. 34C1000
+              CONCAT('34', CHAR(64 + CEIL(i / 1000) USING utf8mb4), LPAD(MOD(i - 1, 1000) + 1, 4, '0')),
+              CONCAT('VOLVIN', LPAD(i,11,'0')), 'Fiat','Egea', 2015 + (i MOD 10), 'Diesel');
     INSERT INTO ServiceOrder (vehicle_id, lead_technician_id, order_type, estimated_delivery_date, intake_mileage)
       VALUES (100000+i, 7001, 'Periodic Maintenance', CURDATE() + INTERVAL 1 DAY, 10000 + i);
     SET v_order = LAST_INSERT_ID();

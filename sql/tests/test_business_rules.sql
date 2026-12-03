@@ -150,8 +150,8 @@ CALL zz_expect_error('D9', 'same plate in another format is a duplicate',
     "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (99, 1, '34abc 123', 'VINTEST0000000099', 'Fiat', 'Egea', 2020, 'Diesel')",
     "Duplicate entry '34ABC123'%");
 CALL zz_expect_ok('D9', 'plate normalized on update',
-    "UPDATE Vehicle SET plate_number = ' 06 xyz 9 ' WHERE vehicle_id = 7");
-CALL zz_check('D9', 'updated plate normalized', '06XYZ9',
+    "UPDATE Vehicle SET plate_number = ' 06 xyz 99 ' WHERE vehicle_id = 7");
+CALL zz_check('D9', 'updated plate normalized', '06XYZ99',
     (SELECT plate_number FROM Vehicle WHERE vehicle_id = 7));
 
 -- -----------------------------------------------------------------------------
@@ -558,7 +558,224 @@ CALL zz_check('BR-05', 'v_critical_stock skips stock above threshold', '0',
     (SELECT COUNT(*) FROM v_critical_stock WHERE part_id = 1));
 
 -- -----------------------------------------------------------------------------
--- 16. Results
+-- 16. Data quality (D12-D22)
+-- New rows use ids 50-59: customers 50 (individual) and 51 (fleet),
+-- technicians 50 and 51 (Engine), part 50, vehicles 50-53, orders 50-53.
+-- Each invalid statement breaks exactly one rule, so the named CHECK in the
+-- error message identifies it.
+-- -----------------------------------------------------------------------------
+
+-- D15 / D16 / D17: customer phone, national ID / tax number, e-mail
+CALL zz_expect_ok('D15', 'customer with a +90 phone number',
+    "INSERT INTO Customer (customer_id, customer_type, first_name, last_name, company_name, phone_number, email, national_id_or_tax_no) VALUES (50, 'Individual', 'Data', 'Quality', NULL, '+90 555 123 45 67', 'dq50@example.com', '20000000050')");
+CALL zz_check('D15', 'phone stored as 0 + 10 digits', '05551234567',
+    (SELECT phone_number FROM Customer WHERE customer_id = 50));
+CALL zz_expect_error('D15', 'same phone with spaces is a duplicate',
+    "INSERT INTO Customer (customer_id, first_name, last_name, phone_number, national_id_or_tax_no) VALUES (59, 'Copy', 'Customer', '0555 123 45 67', '20000000059')",
+    "Duplicate entry '05551234567'%");
+CALL zz_expect_error('D15', 'same phone without spaces is a duplicate',
+    "INSERT INTO Customer (customer_id, first_name, last_name, phone_number, national_id_or_tax_no) VALUES (59, 'Copy', 'Customer', '05551234567', '20000000059')",
+    "Duplicate entry '05551234567'%");
+CALL zz_expect_error('D15', 'letters instead of a phone number',
+    "INSERT INTO Customer (customer_id, first_name, last_name, phone_number, national_id_or_tax_no) VALUES (59, 'Copy', 'Customer', 'abc', '20000000059')",
+    "Check constraint 'chk_customer_phone'%");
+CALL zz_expect_error('D15', 'phone with 10 digits and no leading 0',
+    "INSERT INTO Customer (customer_id, first_name, last_name, phone_number, national_id_or_tax_no) VALUES (59, 'Copy', 'Customer', '555 123 45 60', '20000000059')",
+    "Check constraint 'chk_customer_phone'%");
+CALL zz_expect_ok('D15', 'phone normalized on update',
+    "UPDATE Customer SET phone_number = '(0555) 765-4321' WHERE customer_id = 50");
+CALL zz_check('D15', 'updated phone normalized', '05557654321',
+    (SELECT phone_number FROM Customer WHERE customer_id = 50));
+CALL zz_expect_error('D16', 'letters instead of a national ID',
+    "INSERT INTO Customer (customer_id, first_name, last_name, phone_number, national_id_or_tax_no) VALUES (59, 'Copy', 'Customer', '0555 000 50 59', 'abc')",
+    "Check constraint 'chk_customer_national_id'%");
+CALL zz_expect_error('D16', 'national ID with 3 digits',
+    "INSERT INTO Customer (customer_id, first_name, last_name, phone_number, national_id_or_tax_no) VALUES (59, 'Copy', 'Customer', '0555 000 50 59', '123')",
+    "Check constraint 'chk_customer_national_id'%");
+CALL zz_expect_ok('D16', 'fleet customer with a 10-digit tax number',
+    "INSERT INTO Customer (customer_id, customer_type, first_name, last_name, company_name, phone_number, national_id_or_tax_no) VALUES (51, 'Fleet', 'Data', 'Fleet', 'DQ Lojistik A.S.', '0555 000 50 51', '2000000051')");
+CALL zz_expect_error('D17', 'e-mail without @',
+    "INSERT INTO Customer (customer_id, first_name, last_name, phone_number, email, national_id_or_tax_no) VALUES (59, 'Copy', 'Customer', '0555 000 50 59', 'merhaba', '20000000059')",
+    "Check constraint 'chk_customer_email'%");
+CALL zz_expect_error('D17', 'e-mail without a dot in the domain',
+    "INSERT INTO Customer (customer_id, first_name, last_name, phone_number, email, national_id_or_tax_no) VALUES (59, 'Copy', 'Customer', '0555 000 50 59', 'name@domain', '20000000059')",
+    "Check constraint 'chk_customer_email'%");
+CALL zz_expect_ok('D17', 'e-mail with sub-domains',
+    "UPDATE Customer SET email = 'first.last@mail.example.com.tr' WHERE customer_id = 50");
+
+-- D13: blank text fields
+CALL zz_expect_error('D13', 'customer first name of spaces',
+    "INSERT INTO Customer (customer_id, first_name, last_name, phone_number, national_id_or_tax_no) VALUES (59, '   ', 'Customer', '0555 000 50 59', '20000000059')",
+    "Check constraint 'chk_customer_first_name'%");
+CALL zz_expect_error('D13', 'customer last name empty',
+    "INSERT INTO Customer (customer_id, first_name, last_name, phone_number, national_id_or_tax_no) VALUES (59, 'Copy', '', '0555 000 50 59', '20000000059')",
+    "Check constraint 'chk_customer_last_name'%");
+CALL zz_expect_error('D13', 'fleet company name of spaces',
+    "INSERT INTO Customer (customer_id, customer_type, first_name, last_name, company_name, phone_number, national_id_or_tax_no) VALUES (59, 'Fleet', 'Copy', 'Fleet', '  ', '0555 000 50 59', '2000000059')",
+    "Check constraint 'chk_customer_company_name'%");
+CALL zz_expect_error('D13', 'individual with an empty company name',
+    "INSERT INTO Customer (customer_id, first_name, last_name, company_name, phone_number, national_id_or_tax_no) VALUES (59, 'Copy', 'Customer', '', '0555 000 50 59', '20000000059')",
+    "Check constraint 'chk_customer_company_name'%");
+CALL zz_expect_error('D13', 'technician first name of spaces',
+    "INSERT INTO Technician (technician_id, first_name, last_name, specialty, hourly_rate, hire_date) VALUES (59, ' ', 'Blank', 'Engine', 400.00, '2024-01-01')",
+    "Check constraint 'chk_technician_first_name'%");
+CALL zz_expect_error('D13', 'technician last name empty',
+    "INSERT INTO Technician (technician_id, first_name, last_name, specialty, hourly_rate, hire_date) VALUES (59, 'Blank', '', 'Engine', 400.00, '2024-01-01')",
+    "Check constraint 'chk_technician_last_name'%");
+CALL zz_expect_ok('D13', 'technician with real names',
+    "INSERT INTO Technician (technician_id, first_name, last_name, specialty, hourly_rate, hire_date) VALUES (50, 'Data', 'EngineDQ', 'Engine', 400.00, '2024-01-01')");
+INSERT INTO Technician (technician_id, first_name, last_name, specialty, hourly_rate, hire_date)
+VALUES (51, 'Data', 'EngineDQ2', 'Engine', 410.00, '2024-01-01');
+CALL zz_expect_error('D13', 'part name of spaces',
+    "INSERT INTO SparePart (part_id, part_code, part_name, category, unit_price, stock_quantity) VALUES (59, 'DQ-059', '  ', 'Filter', 10.00, 1)",
+    "Check constraint 'chk_sparepart_part_name'%");
+CALL zz_expect_ok('D13', 'part with a real name',
+    "INSERT INTO SparePart (part_id, part_code, part_name, category, unit_price, stock_quantity) VALUES (50, 'DQ-050', 'DQ air filter', 'Filter', 10.00, 1)");
+-- D13: TAB / newline only is blank too (TRIM would not catch these)
+CALL zz_expect_error('D13', 'customer first name of a TAB only',
+    "INSERT INTO Customer (customer_id, first_name, last_name, phone_number, national_id_or_tax_no) VALUES (59, CHAR(9), 'Customer', '0555 000 50 59', '20000000059')",
+    "Check constraint 'chk_customer_first_name'%");
+CALL zz_expect_error('D13', 'customer last name of a newline only',
+    "INSERT INTO Customer (customer_id, first_name, last_name, phone_number, national_id_or_tax_no) VALUES (59, 'Copy', CHAR(10), '0555 000 50 59', '20000000059')",
+    "Check constraint 'chk_customer_last_name'%");
+CALL zz_expect_error('D13', 'fleet company name of TAB and newline',
+    "INSERT INTO Customer (customer_id, customer_type, first_name, last_name, company_name, phone_number, national_id_or_tax_no) VALUES (59, 'Fleet', 'Copy', 'Fleet', CONCAT(CHAR(9), CHAR(13), CHAR(10)), '0555 000 50 59', '2000000059')",
+    "Check constraint 'chk_customer_company_name'%");
+CALL zz_expect_error('D13', 'technician first name of TAB, space and newline',
+    "INSERT INTO Technician (technician_id, first_name, last_name, specialty, hourly_rate, hire_date) VALUES (59, CONCAT(CHAR(9), ' ', CHAR(10)), 'Blank', 'Engine', 400.00, '2024-01-01')",
+    "Check constraint 'chk_technician_first_name'%");
+CALL zz_expect_error('D13', 'part name of TABs only',
+    "INSERT INTO SparePart (part_id, part_code, part_name, category, unit_price, stock_quantity) VALUES (59, 'DQ-059', CONCAT(CHAR(9), CHAR(9)), 'Filter', 10.00, 1)",
+    "Check constraint 'chk_sparepart_part_name'%");
+
+-- D14 plate, D18 VIN, D13 brand / model
+CALL zz_expect_ok('D14', 'plate with TAB, dash and dot is normalized',
+    "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (50, 50, CONCAT('34', CHAR(9), 'dq-1.23'), 'VINTEST0000000050', 'Fiat', 'Egea', 2020, 'Diesel')");
+CALL zz_check('D14', 'stored plate has only upper-case letters and digits', '34DQ123',
+    (SELECT plate_number FROM Vehicle WHERE vehicle_id = 50));
+CALL zz_expect_error('D14', 'same plate with dashes is a duplicate',
+    "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (59, 50, '34-DQ-123', 'VINTEST0000000059', 'Fiat', 'Egea', 2020, 'Diesel')",
+    "Duplicate entry '34DQ123'%");
+CALL zz_expect_error('D14', 'plate of one letter',
+    "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (59, 50, 'X', 'VINTEST0000000059', 'Fiat', 'Egea', 2020, 'Diesel')",
+    "Check constraint 'chk_vehicle_plate'%");
+CALL zz_expect_error('D14', 'plate of spaces only',
+    "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (59, 50, '   ', 'VINTEST0000000059', 'Fiat', 'Egea', 2020, 'Diesel')",
+    "Check constraint 'chk_vehicle_plate'%");
+CALL zz_expect_error('D14', 'province code 00',
+    "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (59, 50, '00 ABC 12', 'VINTEST0000000059', 'Fiat', 'Egea', 2020, 'Diesel')",
+    "Check constraint 'chk_vehicle_plate'%");
+CALL zz_expect_error('D14', 'province code 82',
+    "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (59, 50, '82 ABC 12', 'VINTEST0000000059', 'Fiat', 'Egea', 2020, 'Diesel')",
+    "Check constraint 'chk_vehicle_plate'%");
+CALL zz_expect_error('D14', 'four letters in the plate',
+    "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (59, 50, '34 ABCD 12', 'VINTEST0000000059', 'Fiat', 'Egea', 2020, 'Diesel')",
+    "Check constraint 'chk_vehicle_plate'%");
+CALL zz_expect_ok('D14', 'boundary plate: province 81, 1 letter, 4 digits',
+    "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (51, 50, '81 a 1234', 'VINTEST0000000051', 'Fiat', 'Egea', 2020, 'Diesel')");
+CALL zz_check('D14', 'boundary plate stored', '81A1234',
+    (SELECT plate_number FROM Vehicle WHERE vehicle_id = 51));
+CALL zz_expect_error('D14', 'plate updated to spaces only',
+    "UPDATE Vehicle SET plate_number = '   ' WHERE vehicle_id = 50",
+    "Check constraint 'chk_vehicle_plate'%");
+CALL zz_expect_error('D18', 'lower-case VIN',
+    "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (59, 50, '34 DQ 59', 'vintest0000000059', 'Fiat', 'Egea', 2020, 'Diesel')",
+    "Check constraint 'chk_vehicle_vin_format'%");
+CALL zz_expect_error('D18', 'VIN of spaces and symbols (17 characters)',
+    "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (59, 50, '34 DQ 59', '!!!! ?? ##### ...', 'Fiat', 'Egea', 2020, 'Diesel')",
+    "Check constraint 'chk_vehicle_vin_format'%");
+CALL zz_expect_ok('D18', 'VIN containing I, O and Q is accepted',
+    "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (52, 50, '34 DQ 52', 'QIOTEST0000000052', 'Fiat', 'Egea', 2020, 'Diesel')");
+CALL zz_expect_error('D13', 'empty vehicle brand',
+    "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (59, 50, '34 DQ 59', 'VINTEST0000000059', '', 'Egea', 2020, 'Diesel')",
+    "Check constraint 'chk_vehicle_brand'%");
+CALL zz_expect_error('D13', 'vehicle model of spaces',
+    "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (59, 50, '34 DQ 59', 'VINTEST0000000059', 'Fiat', '  ', 2020, 'Diesel')",
+    "Check constraint 'chk_vehicle_model'%");
+CALL zz_expect_error('D13', 'vehicle brand of a TAB only',
+    "INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES (59, 50, '34 DQ 59', 'VINTEST0000000059', CHAR(9), 'Egea', 2020, 'Diesel')",
+    "Check constraint 'chk_vehicle_brand'%");
+INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type)
+VALUES (53, 51, '34 DQ 53', 'VINTEST0000000053', 'Ford', 'Transit', 2021, 'Diesel');
+
+-- D12 insurance, D20 future check-in, D21 mileage, D19 delivery before check-in
+CALL zz_expect_error('D12', 'Damage Repair with empty insurer and claim number',
+    "INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage, insurance_company, insurance_claim_no) VALUES (59, 50, 50, 'Damage Repair', '2026-11-20 09:00:00', '2026-11-22', 1000, '', '')",
+    "Check constraint 'chk_serviceorder_insurance'%");
+CALL zz_expect_error('D12', 'Damage Repair with insurer and claim number of spaces',
+    "INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage, insurance_company, insurance_claim_no) VALUES (59, 50, 50, 'Damage Repair', '2026-11-20 09:00:00', '2026-11-22', 1000, ' ', ' ')",
+    "Check constraint 'chk_serviceorder_insurance'%");
+CALL zz_expect_error('D12', 'Repair order with a blank insurer',
+    "INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage, insurance_company) VALUES (59, 50, 50, 'Repair', '2026-11-20 09:00:00', '2026-11-22', 1000, '  ')",
+    "Check constraint 'chk_serviceorder_insurance'%");
+CALL zz_expect_error('D12', 'Damage Repair with a TAB as insurer',
+    "INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage, insurance_company, insurance_claim_no) VALUES (59, 50, 50, 'Damage Repair', '2026-11-20 09:00:00', '2026-11-22', 1000, CHAR(9), 'DQ-CLM-0059')",
+    "Check constraint 'chk_serviceorder_insurance'%");
+CALL zz_expect_error('D12', 'Damage Repair with a newline as claim number',
+    "INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage, insurance_company, insurance_claim_no) VALUES (59, 50, 50, 'Damage Repair', '2026-11-20 09:00:00', '2026-11-22', 1000, 'DQ Sigorta', CONCAT(CHAR(13), CHAR(10)))",
+    "Check constraint 'chk_serviceorder_insurance'%");
+CALL zz_expect_ok('D12', 'Damage Repair with real insurer and claim number',
+    "INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage, insurance_company, insurance_claim_no) VALUES (50, 50, 50, 'Damage Repair', '2026-11-20 09:00:00', '2026-11-22', 1000, 'DQ Sigorta', 'DQ-CLM-0050')");
+CALL zz_expect_error('D20', 'check-in 2 hours in the future',
+    "INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage) VALUES (59, 51, 51, 'Repair', NOW() + INTERVAL 2 HOUR, CURDATE() + INTERVAL 5 DAY, 1000)",
+    'D20:%');
+CALL zz_expect_ok('D20', 'check-in 30 minutes ahead is within the tolerance',
+    "INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage) VALUES (51, 51, 51, 'Repair', NOW() + INTERVAL 30 MINUTE, CURDATE() + INTERVAL 2 DAY, 1000)");
+CALL zz_expect_error('D21', 'intake mileage above 2,000,000 km',
+    "INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage) VALUES (59, 53, 51, 'Repair', '2026-11-20 09:00:00', '2026-11-22', 2000001)",
+    "Check constraint 'chk_serviceorder_mileage'%");
+CALL zz_expect_ok('D21', 'intake mileage of exactly 2,000,000 km',
+    "INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage) VALUES (53, 53, 51, 'Repair', '2026-11-20 09:00:00', '2026-11-22', 2000000)");
+CALL zz_expect_error('D21', 'mileage raised above 2,000,000 km on update',
+    "UPDATE ServiceOrder SET intake_mileage = 9000000 WHERE order_id = 53",
+    "Check constraint 'chk_serviceorder_mileage'%");
+CALL zz_expect_error('D19', 'delivery time before check-in on an open order',
+    "UPDATE ServiceOrder SET delivered_at = '2000-01-01 00:00:00' WHERE order_id = 50",
+    "Check constraint 'chk_serviceorder_delivered_after_checkin'%");
+-- D19: estimated delivery at most 365 days after the check-in date
+-- (vehicle 52 has no open order yet, so BR-14 does not fire before the CHECK)
+CALL zz_expect_error('D19', 'estimated delivery 366 days after check-in',
+    "INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage) VALUES (59, 52, 50, 'Repair', '2026-11-20 09:00:00', '2027-11-21', 1000)",
+    "Check constraint 'chk_serviceorder_est_delivery'%");
+CALL zz_expect_ok('D19', 'estimated delivery exactly 365 days after check-in',
+    "UPDATE ServiceOrder SET estimated_delivery_date = '2027-11-20' WHERE order_id = 53");
+CALL zz_expect_error('D19', 'estimated delivery moved to 2099 on update',
+    "UPDATE ServiceOrder SET estimated_delivery_date = '2099-12-31' WHERE order_id = 53",
+    "Check constraint 'chk_serviceorder_est_delivery'%");
+
+-- D20 invoice date, D22 VAT rate, D19 payment and delivery order on order 52
+INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage)
+VALUES (52, 52, 50, 'Repair', '2026-11-20 08:00:00', '2026-11-21', 5000);
+INSERT INTO OrderLabor (labor_id, order_id, technician_id, operation_name, operation_category, duration_hours)
+VALUES (50, 52, 50, 'DQ engine check', 'Engine', 1.00);
+UPDATE ServiceOrder SET status = 'In Progress' WHERE order_id = 52;
+UPDATE ServiceOrder SET status = 'Testing'     WHERE order_id = 52;
+UPDATE ServiceOrder SET status = 'Ready'       WHERE order_id = 52;
+
+CALL zz_expect_error('D20', 'invoice dated tomorrow',
+    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at) VALUES (50, 52, 'PS-TEST-0050', NOW() + INTERVAL 1 DAY)",
+    'D20:%');
+CALL zz_expect_error('D22', 'VAT rate 18 is not a valid rate',
+    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at, tax_rate) VALUES (50, 52, 'PS-TEST-0050', '2026-11-21 10:00:00', 18.00)",
+    "Check constraint 'chk_invoice_tax_rate'%");
+CALL zz_expect_error('D22', 'VAT rate 37.5 is not a valid rate',
+    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at, tax_rate) VALUES (50, 52, 'PS-TEST-0050', '2026-11-21 10:00:00', 37.50)",
+    "Check constraint 'chk_invoice_tax_rate'%");
+CALL zz_expect_ok('D22', 'invoice with the reduced VAT rate 10 (past date, D20)',
+    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at, tax_rate) VALUES (50, 52, 'PS-TEST-0050', '2026-11-21 10:00:00', 10.00)");
+CALL zz_expect_error('D19', 'payment time before the invoice date',
+    "UPDATE Invoice SET payment_status = 'Paid', payment_method = 'Cash', paid_at = '2026-11-20 09:00:00' WHERE invoice_id = 50",
+    "Check constraint 'chk_invoice_paid_after_issued'%");
+CALL zz_expect_ok('D19', 'payment after the invoice date',
+    "UPDATE Invoice SET payment_status = 'Paid', payment_method = 'Cash', paid_at = '2026-11-21 10:30:00' WHERE invoice_id = 50");
+CALL zz_expect_error('D19', 'delivery time before check-in',
+    "UPDATE ServiceOrder SET status = 'Delivered', delivered_at = '2026-11-19 12:00:00' WHERE order_id = 52",
+    "Check constraint 'chk_serviceorder_delivered_after_checkin'%");
+CALL zz_expect_ok('D19', 'delivery after check-in',
+    "UPDATE ServiceOrder SET status = 'Delivered', delivered_at = '2026-11-21 11:00:00' WHERE order_id = 52");
+
+-- -----------------------------------------------------------------------------
+-- 17. Results
 -- -----------------------------------------------------------------------------
 SELECT COUNT(*) AS tests,
        SUM(result = 'PASS') AS passed,
@@ -570,7 +787,7 @@ FROM zz_test_result
 ORDER BY test_no;
 
 -- -----------------------------------------------------------------------------
--- 17. Cleanup: empty the tables again and remove the harness
+-- 18. Cleanup: empty the tables again and remove the harness
 -- -----------------------------------------------------------------------------
 SET FOREIGN_KEY_CHECKS = 0;
 TRUNCATE TABLE Invoice;

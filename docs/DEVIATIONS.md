@@ -4,10 +4,10 @@
 |---|---|
 | Report | `docs/Squad_12_Assigment1.pdf` (Assignment 1, Part 2: Developer & Database Designer Report) |
 | Implementation | `sql/01_schema_ddl.sql`, `sql/02_data_seed.sql`, `sql/03_business_queries.sql` |
-| Evidence | `sql/tests/test_business_rules.sql`, results in `docs/TEST_RESULTS.md` (131 tests, 131 PASS) |
+| Evidence | `sql/tests/test_business_rules.sql`, results in `docs/TEST_RESULTS.md` (199 tests, 199 PASS); `sql/tests/04_attack_tests.sql` (section 2) |
 | Rule | Where the report and `docs/PLAN.md` disagree, PLAN.md wins. Every such point is listed here with its reason. |
 
-The schema itself (8 tables, columns, types, NOT NULL / UNIQUE / DEFAULT, CHECK conditions, FK actions) follows report sections 2.3 and 2.5 exactly. The deviations below **add** rules or **tighten** existing ones. None of them removes a rule from the report.
+The schema itself (8 tables, columns, types, NOT NULL / UNIQUE / DEFAULT, CHECK conditions, FK actions) follows report sections 2.3 and 2.5 exactly, with one approved exception: `Customer.phone_number` is `VARCHAR(20)` instead of `VARCHAR(15)` (D15). The deviations below **add** rules or **tighten** existing ones. None of them removes a rule from the report.
 
 "Test #" refers to the numbered rows in `docs/TEST_RESULTS.md`.
 
@@ -96,7 +96,86 @@ The schema itself (8 tables, columns, types, NOT NULL / UNIQUE / DEFAULT, CHECK 
 
 ---
 
-## 2. Other changes approved during the build
+## 2. Data-quality decisions (D12–D22)
+
+Approved on 2026-12-03 after the attack test `sql/tests/04_attack_tests.sql` reported 33 of 41 attacks as open (bad data accepted). These decisions close the gaps that are about **data quality**. They only add or tighten rules; no table, column or rule from the report is removed. CHECK names follow `chk_<table>_<field>`. The one trigger rule (D20) raises `SQLSTATE '45000'` with a `D20:` message.
+
+### D12 — Insurance fields cannot be blank (BR-10 gap)
+- **Report:** BR-10 requires `insurance_company` and `insurance_claim_no` for Damage Repair. `''` or `'  '` satisfied the `IS NOT NULL` test.
+- **Change:** `chk_serviceorder_insurance` now also requires each field to be NULL or to contain a non-whitespace character (`REGEXP_LIKE(x, '[^[:space:]]')`), so `''`, `'  '`, a TAB or a line break do not count. Damage Repair still needs both.
+- **Evidence:** tests #177–182; attacks 17, 18.
+
+### D13 — Required text fields cannot be blank
+- **Change:** `REGEXP_LIKE(x, '[^[:space:]]')` (at least one non-whitespace character) on `Customer.first_name/last_name`, `Technician.first_name/last_name`, `Vehicle.brand/model`, `SparePart.part_name` (`chk_<table>_<field>`). `Customer.company_name` is NULL or non-blank in the same sense (`chk_customer_company_name`), so a fleet cannot pass `chk_customer_fleet_company` with `''`. `[:space:]` covers spaces, TAB, CR and LF, so values made only of those are rejected too (`TRIM` would remove spaces only).
+- **Evidence:** tests #146–159, #174–176; attacks 13, 14, 15.
+
+### D14 — Plate format (extends D9)
+- **Change:** `trg_vehicle_bi` / `_bu` now remove **every** character that is not a letter or digit (`REGEXP_REPLACE(plate, '[^[:alnum:]]', '')`, so spaces, TAB, `-`, `.` …) and then apply `UPPER`. `chk_vehicle_plate` checks the stored plate against `^(0[1-9]|[1-7][0-9]|8[01])[A-Z]{1,3}[0-9]{2,4}$` (province 01–81, 1–3 letters, 2–4 digits).
+- **Note:** the CHECK uses `REGEXP_LIKE(..., 'c')` (case-sensitive), because the column collation `utf8mb4_0900_ai_ci` would otherwise let `[A-Z]` match lower case. Turkish letters (Ç, Ş, …) are kept by the trigger and rejected by the CHECK.
+- **Test change:** test #4/#5 used the plate `' 06 xyz 9 '` (one digit), which is not a valid Turkish plate; it is now `' 06 xyz 99 '` → `06XYZ99`. The rule under test (normalization on update) is unchanged.
+- **Evidence:** tests #1–5, #160–170; attacks 1–4.
+
+### D15 — Phone numbers are normalized
+- **Change:** new triggers `trg_customer_bi` / `_bu` remove every non-digit and turn a 12-digit number starting with country code `90` into `0` + 10 digits. `chk_customer_phone` checks `^0[0-9]{10}$`. `'0555 900 00 01'`, `'05559000001'` and `'+90 555 900 0001'` are now one value for `uq_customer_phone`.
+- **Column change (approved):** `phone_number` widened from `VARCHAR(15)` to `VARCHAR(20)`, so formatted input such as `'+90 555 123 45 67'` (17 characters) fits before the trigger normalizes it. The stored value is always 11 digits.
+- **Evidence:** tests #132–139; attacks 7, 8, 9.
+
+### D16 — National ID / tax number format
+- **Change:** `chk_customer_national_id`: `^[0-9]{10,11}$` (11-digit TCKN or 10-digit VKN). The checksum of the TCKN is not verified.
+- **Evidence:** tests #140–142; attacks 10, 11.
+
+### D17 — E-mail format
+- **Change:** `chk_customer_email`: NULL or `^[^@ ]+@[^@ ]+[.][^@ ]+$`. `[.]` is used instead of `\.` because a backslash inside a MySQL string literal is consumed as an escape, which would turn the dot into "any character".
+- **Evidence:** tests #143–145; attack 12.
+
+### D18 — VIN format
+- **Change:** `chk_vehicle_vin_format`: `^[A-Z0-9]{17}$`, case-sensitive (`'c'`). I, O and Q are **not** excluded (ISO 3779 excludes them, but the test data `VINTEST…`, `ATKVIN…` contains them). `chk_vehicle_vin_length` stays.
+- **Evidence:** tests #171–173; attacks 5, 6.
+
+### D19 — Chronological order of times
+- **Change:** `chk_serviceorder_delivered_after_checkin` (`delivered_at IS NULL OR delivered_at >= check_in_at`) and `chk_invoice_paid_after_issued` (`paid_at IS NULL OR paid_at >= issued_at`).
+- **Change (estimated delivery):** `chk_serviceorder_est_delivery` (BR-13) widened to `estimated_delivery_date BETWEEN DATE(check_in_at) AND DATE(check_in_at) + INTERVAL 365 DAY`. `check_in_at` is in the same row, so a CHECK is enough; no trigger is needed. The lower bound is BR-13 unchanged.
+- **Not covered:** `issued_at >= check_in_at` spans two tables and cannot be a CHECK (attack 23 stays open, see below).
+- **Evidence:** tests #188–191, #196–199; attacks 20, 21, 22, 25.
+
+### D20 — No check-in or invoice in the future
+- **Change:** MySQL does not allow `NOW()` in a CHECK, so `trg_serviceorder_bi` and `trg_invoice_bi` reject `check_in_at` / `issued_at` later than `NOW() + INTERVAL 1 HOUR` (`D20: check-in time cannot be in the future`, `D20: invoice date cannot be in the future`). The hour absorbs clock differences between client and server. Past times stay allowed (late data entry; the seed is back-dated). Both columns are immutable after insert (BR-03, D10), so no update check is needed.
+- **Evidence:** tests #183–184, #192, #195; attack 19.
+
+### D21 — Mileage upper bound
+- **Change:** `chk_serviceorder_mileage` tightened from `intake_mileage >= 0` to `BETWEEN 0 AND 2000000`. A typo such as 99,999,999 km would otherwise block every later check-in of the vehicle through BR-04. Seed order 10 (1,345,000 km, D5) is still accepted.
+- **Evidence:** tests #185–187; attacks 26, 27.
+
+### D22 — Valid VAT rates only
+- **Change:** `chk_invoice_tax_rate` tightened from `BETWEEN 0 AND 100` to `IN (0, 1, 10, 20)`, the rates used in Türkiye.
+- **Evidence:** tests #193–195; attack 34. A 0% rate stays allowed by design (attack 33).
+
+### Attack test before / after
+`sql/tests/04_attack_tests.sql`, 41 attacks, run on the seed data.
+
+| | SAVUNDU (rejected) | ACIK (accepted) |
+|---|---|---|
+| Before (schema at `893bfb0`) | 8 | 33 |
+| After (D12–D22) | 31 | 10 |
+
+Closed (ACIK → SAVUNDU): 1–4 (plate, D14), 5\* and 6 (VIN, D18), 7 (phone, D15), 9 (phone, D15), 10–11 (D16), 12 (D17), 13–14 (D13), 15 (D13), 17–18 (D12), 19 (D20), 20, 21–22 and 25 (D19), 26–27 (D21), 34 (D22).
+\* Attack 5 was already rejected by the case-insensitive UNIQUE key; it is now rejected by `chk_vehicle_vin_format`. Attack 8 (`+90 …`) was rejected only because the value was too long for `VARCHAR(15)`; it is now rejected for the right reason, as a duplicate phone number.
+
+Still open (10):
+
+| # | Attack | Why it stays open |
+|---|---|---|
+| 23 | Invoice dated 1990 | Past dates are allowed by design (D20). `issued_at >= check_in_at` crosses tables; could be added to `trg_invoice_bi` later. |
+| 28 | Model year 2027 | By design: D11 keeps the report's bound 1980–2027. |
+| 29–32 | Free part, 100× price, 0.01 TL rate, 999,999.99 TL rate | Out of scope (price and rate upper bounds). |
+| 33 | VAT 0% | By design: 0% is a legal rate (D22). |
+| 35 | Invoice number `X` | Out of scope (invoice number format / gap-free numbering). |
+| 37 | 3 × 24 h labor for one technician | Not a data-quality rule; needs a per-technician daily cap (business decision). |
+| 39 | Stock set to 1,000,000 by hand | Direct stock writes are a permission matter, not a value rule. |
+
+---
+
+## 3. Other changes approved during the build
 
 | Change | Where | Reason | Evidence |
 |---|---|---|---|
@@ -104,12 +183,12 @@ The schema itself (8 tables, columns, types, NOT NULL / UNIQUE / DEFAULT, CHECK 
 | **Helper procedure** `sp_assert_order_editable` | `01_schema_ddl.sql`, part 2 | One implementation of the BR-11/D8 check, shared by the five line triggers. | Tests #52, #58–63, #84, #95–98 |
 | **Extra indexes** `ServiceOrder(status)`, `(vehicle_id, status)`, `(lead_technician_id, status)` | `01_schema_ddl.sql`, part 1 | Speed up the status lookups in the BR-02, BR-04 and BR-14 triggers. No effect on behavior. | `information_schema.STATISTICS` |
 | **Named constraints** `chk_<table>_<purpose>`, `fk_<child>_<parent>`, `uq_<table>_<column>` | `01_schema_ddl.sql` | Readable error messages and stable names for tests. | Tests #7, #8, #21 match the CHECK names |
-| **CHECK split** | SparePart, OrderPartUsage | Where the report lists several conditions in one CHECK row, they are separate named CHECKs. The combined condition is identical; the error names the exact condition. | `information_schema.CHECK_CONSTRAINTS` (18 CHECKs) |
+| **CHECK split** | SparePart, OrderPartUsage | Where the report lists several conditions in one CHECK row, they are separate named CHECKs. The combined condition is identical; the error names the exact condition. | `information_schema.CHECK_CONSTRAINTS` (18 CHECKs before D12–D22, 33 after) |
 | **Tests and seed clear the tables with TRUNCATE** | `02_data_seed.sql`, `tests/test_business_rules.sql` | Orders and invoices cannot be deleted (D1, D10). TRUNCATE does not fire DELETE triggers, so both scripts are fully re-runnable. Running the tests deletes existing data; reload with `02_data_seed.sql`. | Seed run twice in Workbench without errors (12 / 40 / 33) |
 
 ---
 
-## 3. Rules that stay in the application tier
+## 4. Rules that stay in the application tier
 
 These are **not** deviations. The report already assigns them to the application, and the database provides the supporting data.
 
@@ -121,12 +200,12 @@ These are **not** deviations. The report already assigns them to the application
 
 ---
 
-## 4. Environment notes and known limits
+## 5. Environment notes and known limits
 
 | Topic | Note |
 |---|---|
 | Table name case | The server runs with `lower_case_table_names = 1` (Windows). MySQL stores table names in lower case (`serviceorder`, `orderpartusage`, …), so `SHOW CREATE TABLE` shows them that way. Names are case-insensitive in queries, so the report's CamelCase names (`ServiceOrder`) still work everywhere. |
-| Object owner | Objects created by running `01_schema_ddl.sql` in Workbench as root have `DEFINER = root@localhost`; objects created through the `claude_dev` account have that user as definer. Behavior is the same. A non-owner cannot read a procedure body in `information_schema`. |
+| Object owner | Objects created by running `01_schema_ddl.sql` in Workbench as root have `DEFINER = root@localhost`; objects created through the `claude_dev` account have that user as definer. Behavior is the same. A non-owner cannot read a procedure body in `information_schema`. **`claude_dev` cannot drop root-defined views, routines or triggers** (MySQL requires `SYSTEM_USER`), so a root-created schema blocks a re-run of the DDL through `claude_dev`. Since 2026-12-03 all objects are created through `claude_dev`; run the scripts with that account. |
 | BR-13 and time zone | `CHECK (estimated_delivery_date >= DATE(check_in_at))` takes the date of a TIMESTAMP in the **session** time zone (currently SYSTEM = Türkiye). If the API connects with a different time zone (for example UTC), check-ins close to midnight can shift by one day. The API should use the Türkiye time zone for its sessions. |
 | `log_bin_trust_function_creators` | Must be `1` on this server (binary logging is on) so that a non-SUPER account can create triggers. Set once with `SET PERSIST`. |
 | Relative dates in queries | Q1 ("last 30 days") and Q6 / Q9 (overdue, days open) use `CURDATE()`. The seed data assumes today = 2026-11-19, so these figures change when the queries run on another day. |
