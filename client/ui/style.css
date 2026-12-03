@@ -70,7 +70,7 @@
 .chip--cancelled   { color: var(--st-cancelled); background: var(--st-cancelled-bg); }
 
 /* ---- Licence plate badge -------------------------------------------------------------- */
-.plate { display: inline-flex; align-items: stretch; border: 1.5px solid var(--ink); border-radius: 5px;
+.plate { display: inline-flex; flex: none; align-items: stretch; border: 1.5px solid var(--ink); border-radius: 5px;
          background: #fff; overflow: hidden; line-height: 1; vertical-align: middle; }
 .plate__tr { background: var(--plate-blue); color: #fff; font-size: .55rem; font-weight: 700;
              padding: 0 .28rem; display: flex; align-items: flex-end; padding-bottom: .2rem; letter-spacing: .03em; }
@@ -161,7 +161,7 @@
 .paper th { text-align: left; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
             border-bottom: 1px solid var(--line); padding: .4rem .3rem; font-weight: 600; }
 .paper td { padding: .45rem .3rem; border-bottom: 1px solid #F0EFEB; color: var(--ink-2); }
-.paper td.num, .paper th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.paper td.num, .paper th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* ---- Lines table (order detail) ---------------------------------------------------------------- */
 .lines { width: 100%; border-collapse: collapse; font-size: .88rem; background: #fff; border: 1px solid var(--line);

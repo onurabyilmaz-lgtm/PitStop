@@ -42,9 +42,11 @@ Writes `api/accounts.json` (git-ignored): `advisor`, `manager`, `warehouse`, `ac
 ## 4. Run
 
 ```powershell
-cd api;    ..\.venv\Scripts\python -m uvicorn app.main:app --reload --port 8000
-cd client; ..\.venv\Scripts\python -m streamlit run app.py
+.venv\Scripts\python -m uvicorn app.main:app --app-dir api --port 8000
+.venv\Scripts\python clientun_client.py
 ```
+
+`client/run_client.py` starts Streamlit from the `client` folder so that `client/.streamlit/config.toml` (the theme) is used.
 
 API docs: http://127.0.0.1:8000/docs · Client: http://localhost:8501
 
@@ -55,3 +57,20 @@ The API tests run against the Docker database and reload the seed data, so do no
 ```powershell
 .venv\Scripts\python -m pytest api\tests client\tests -q
 ```
+
+## 6. Roles and screens
+
+| Role | Account | Screens |
+|---|---|---|
+| Service advisor | `advisor` | Vehicle check-in, Customers & vehicles, Order board, Invoices (issue) |
+| Workshop manager | `manager` | Everything, plus Dashboard and Technicians |
+| Technician | first name, e.g. `kemal` | My work: own orders, labor and part lines, status up to Ready |
+| Parts & stock | `warehouse` | Spare parts: receive, edit, create, delete unused |
+| Accounting | `accountant` | Invoices & payments, Order board (read) |
+
+The API checks the same roles on every request, so hiding a screen is not the only guard.
+
+## Known limits
+
+- Refreshing the browser page signs the user out: Streamlit keeps the login in the browser session only.
+- Times are Türkiye time (`+03:00`) in the database session; the seed data assumes today = 2026-11-19, so seed orders show as overdue on later dates.

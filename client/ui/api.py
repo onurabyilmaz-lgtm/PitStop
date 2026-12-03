@@ -75,6 +75,7 @@ def logout(message: str | None = None) -> None:
     import streamlit as st
     for key in list(st.session_state.keys()):
         del st.session_state[key]
+    st.query_params.clear()  # an open ?order= / ?invoice= must not carry over to the next user
     if message:
         st.session_state["login_notice"] = message
     st.rerun()
