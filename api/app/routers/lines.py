@@ -62,6 +62,7 @@ def add_labor(order_id: int, body: LaborIn, user: User = Depends(WRITE)) -> dict
     fields = body.model_dump()
     with transaction() as cur:
         _lock_editable_order(cur, order_id, user)
+        lock_row(cur, "Technician", "technician_id", body.technician_id, "Technician")
         if fields["discount_rate"] is None:  # BR-08: fleet customers get 10% by default
             cur.execute("""SELECT c.customer_type FROM ServiceOrder o JOIN Vehicle v ON v.vehicle_id = o.vehicle_id
                            JOIN Customer c ON c.customer_id = v.customer_id WHERE o.order_id = %s""", (order_id,))
@@ -76,6 +77,8 @@ def edit_labor(order_id: int, labor_id: int, body: LaborPatch, user: User = Depe
     with transaction() as cur:
         _lock_editable_order(cur, order_id, user)
         _lock_line(cur, "OrderLabor", "labor_id", labor_id, order_id)
+        if body.technician_id is not None:
+            lock_row(cur, "Technician", "technician_id", body.technician_id, "Technician")
         update_row(cur, "OrderLabor", "labor_id", labor_id, body.model_dump(exclude_unset=True))
     return order_detail(order_id)
 

@@ -5,6 +5,7 @@ sql/03_business_queries.sql, with the plate literal replaced by a parameter.
 """
 import csv
 import io
+from decimal import Decimal
 
 from .db import fetch_all
 
@@ -48,15 +49,27 @@ def history(where: str, param) -> dict:
     return {"visits": visits, "lines": lines}
 
 
+def _excel_tr(value):
+    """Turkish Excel reads ',' as the decimal mark."""
+    if isinstance(value, (Decimal, float)):
+        return f"{value:.2f}".replace(".", ",")
+    return value
+
+
 def history_csv(h: dict) -> bytes:
-    """One row per line item, joined with its visit. UTF-8 with BOM so Excel shows İ, ş, ğ."""
+    """One row per line item, joined with its visit.
+
+    Made for Excel with Turkish regional settings: ';' as separator, ',' as decimal mark,
+    and UTF-8 with a BOM so İ, ş, ğ show correctly when the file is double-clicked.
+    """
     by_order: dict[int, list[dict]] = {}
     for line in h["lines"]:
         by_order.setdefault(line["order_id"], []).append(line)
     out = io.StringIO()
-    w = csv.DictWriter(out, fieldnames=CSV_COLUMNS, extrasaction="ignore", lineterminator="\n")
+    w = csv.DictWriter(out, fieldnames=CSV_COLUMNS, extrasaction="ignore", lineterminator="\n", delimiter=";")
     w.writeheader()
     for visit in h["visits"]:
         for line in by_order.get(visit["order_id"]) or [{}]:
-            w.writerow({**visit, **{k: v for k, v in line.items() if k != "order_id"}})
-    return ("﻿" + out.getvalue()).encode("utf-8")
+            row = {**visit, **{k: v for k, v in line.items() if k != "order_id"}}
+            w.writerow({k: _excel_tr(v) for k, v in row.items()})
+    return ("\ufeff" + out.getvalue()).encode("utf-8")

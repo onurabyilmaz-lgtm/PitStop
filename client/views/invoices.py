@@ -16,6 +16,7 @@ api, user = get_api(), current_user()
 show_flash()
 role = user.get("role")
 CAN_PAY = role in ("accountant", "manager")
+CAN_ISSUE = role in ("advisor", "manager")  # spec 6: the service advisor issues invoices
 
 
 def open_invoice(invoice_id: int) -> None:
@@ -124,7 +125,9 @@ with t_ready:
                 b.html(f'<span class="info__label">Estimate</span><br>'
                        f'<span class="mono" style="font-weight:600">{c.money(detail["estimate"]["grand_total"])}</span>')
             slot = st.empty()
-            if d.button("Issue invoice", key=f"issue-{o['order_id']}", icon=":material/receipt_long:", type="primary",
+            if not CAN_ISSUE:
+                d.caption("Issued by the service advisor")
+            elif d.button("Issue invoice", key=f"issue-{o['order_id']}", icon=":material/receipt_long:", type="primary",
                         width="stretch"):
                 res = attempt(lambda: api.post(f"/orders/{o['order_id']}/invoice"), slot)
                 if res:

@@ -100,7 +100,7 @@ def test_customer_history_csv_has_bom_and_rows(client, adv, sql):
     text = r.content.decode("utf-8")
     assert text.startswith("﻿")
     lines = text.lstrip("﻿").splitlines()
-    assert lines[0].startswith("plate_number,order_id")
+    assert lines[0].startswith("plate_number;order_id")
     assert len(lines) > 1
 
 

@@ -90,6 +90,12 @@ def translate(exc: pymysql.MySQLError) -> ApiError:
         m = re.search(r"for key '(?:[^.']+\.)?([^']+)'", msg)
         field = DUPLICATE_FIELDS.get(m.group(1) if m else "", "value")
         return ApiError(409, "DUPLICATE", f"This {field} is already registered.", msg)
+    if errno in (1048, 1264, 1406):  # NULL into NOT NULL, number out of range, text too long
+        m = re.search(r"column '([^']+)'", msg)
+        field = m.group(1).replace("_", " ") if m else "a field"
+        return ApiError(422, "VALIDATION", f"The value for {field} is missing or out of range.", msg)
+    if errno in (1205, 1213):  # lock wait timeout, deadlock: the transaction was rolled back
+        return ApiError(409, "BUSY", "Someone else was changing the same record. Please try again.", msg)
     if errno == 1451:
         return ApiError(409, "IN_USE", "This record is still in use and cannot be removed.", msg)
     if errno == 1452:

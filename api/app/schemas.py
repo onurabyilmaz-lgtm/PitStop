@@ -1,7 +1,8 @@
 """Request bodies. Field limits mirror the column definitions in sql/01_schema_ddl.sql."""
+import re
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -16,6 +17,23 @@ PaymentMethod = Literal["Cash", "Credit Card", "Bank Transfer"]
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Patch(Strict):
+    """PATCH body: omitted fields stay unchanged; an explicit null is allowed only for NULL columns."""
+    nullable: ClassVar[frozenset[str]] = frozenset()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_null_for_required(cls, data):
+        if isinstance(data, dict):
+            bad = sorted(k for k, v in data.items() if v is None and k not in cls.nullable)
+            if bad:
+                raise ValueError(f"{', '.join(bad)} cannot be empty")
+        return data
+
+
+MAX_MILEAGE = 9_999_999
 
 
 def normalize_plate(plate: str) -> str:
@@ -45,7 +63,8 @@ class CustomerIn(Strict):
         return self
 
 
-class CustomerPatch(Strict):
+class CustomerPatch(Patch):
+    nullable = frozenset({"company_name", "email"})
     customer_type: CustomerType | None = None
     first_name: str | None = Field(default=None, min_length=1, max_length=50)
     last_name: str | None = Field(default=None, min_length=1, max_length=50)
@@ -74,8 +93,8 @@ class VehicleIn(Strict):
     @classmethod
     def _plate(cls, v: str) -> str:
         v = normalize_plate(v)
-        if not 1 <= len(v) <= 10:
-            raise ValueError("plate must have 1 to 10 characters without spaces")
+        if not re.fullmatch(r"[A-Z0-9]{1,10}", v):
+            raise ValueError("plate must have 1 to 10 letters A-Z or digits")
         return v
 
     @field_validator("vin_number")
@@ -84,7 +103,7 @@ class VehicleIn(Strict):
         return v.upper()
 
 
-class VehiclePatch(Strict):
+class VehiclePatch(Patch):
     customer_id: int | None = None
     plate_number: str | None = None
     vin_number: str | None = Field(default=None, min_length=17, max_length=17)
@@ -109,7 +128,7 @@ class TechnicianIn(Strict):
     is_active: bool = True
 
 
-class TechnicianPatch(Strict):
+class TechnicianPatch(Patch):
     first_name: str | None = Field(default=None, min_length=1, max_length=50)
     last_name: str | None = Field(default=None, min_length=1, max_length=50)
     specialty: Specialty | None = None
@@ -128,7 +147,7 @@ class PartIn(Strict):
     critical_stock_threshold: int = Field(default=5, ge=0)
 
 
-class PartPatch(Strict):
+class PartPatch(Patch):
     """Stock is not editable here: it changes only through stock-in and order lines (BR-05, BR-07)."""
     part_code: str | None = Field(default=None, min_length=1, max_length=20)
     part_name: str | None = Field(default=None, min_length=1, max_length=100)
@@ -147,7 +166,7 @@ class OrderIn(Strict):
     lead_technician_id: int
     order_type: OrderType
     estimated_delivery_date: date
-    intake_mileage: int = Field(ge=0)
+    intake_mileage: int = Field(ge=0, le=MAX_MILEAGE)
     customer_complaint: str | None = None
     insurance_company: str | None = Field(default=None, max_length=80)
     insurance_claim_no: str | None = Field(default=None, max_length=30)
@@ -158,9 +177,10 @@ class OrderIn(Strict):
         return None if isinstance(v, str) and not v.strip() else v
 
 
-class OrderPatch(Strict):
+class OrderPatch(Patch):
+    nullable = frozenset({"customer_complaint", "insurance_company", "insurance_claim_no"})
     estimated_delivery_date: date | None = None
-    intake_mileage: int | None = Field(default=None, ge=0)
+    intake_mileage: int | None = Field(default=None, ge=0, le=MAX_MILEAGE)
     customer_complaint: str | None = None
     insurance_company: str | None = Field(default=None, max_length=80)
     insurance_claim_no: str | None = Field(default=None, max_length=30)
@@ -189,7 +209,7 @@ class LaborIn(Strict):
     discount_rate: Decimal | None = Field(default=None, ge=0, max_digits=4, decimal_places=2)
 
 
-class LaborPatch(Strict):
+class LaborPatch(Patch):
     technician_id: int | None = None
     operation_name: str | None = Field(default=None, min_length=1, max_length=100)
     duration_hours: Decimal | None = Field(default=None, gt=0, le=24, max_digits=4, decimal_places=2)

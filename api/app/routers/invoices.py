@@ -12,7 +12,7 @@ from ..order_read import order_detail
 from ..schemas import PaymentIn
 
 router = APIRouter(tags=["invoices"])
-ISSUE = require_roles("advisor", "accountant")
+ISSUE = require_roles("advisor")  # spec 6: advisor issues, accounting collects
 READ = require_roles("advisor", "accountant")
 PAY = require_roles("accountant")
 

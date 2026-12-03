@@ -166,14 +166,14 @@ def _status_actions(api: ApiClient, user: dict, detail: dict) -> None:
 def _invoice_actions(api: ApiClient, user: dict, detail: dict) -> None:
     o, inv = detail["order"], detail["invoice"]
     role = user.get("role")
-    if o["status"] == "Ready" and inv is None and role in ("advisor", "manager", "accountant"):
+    if o["status"] == "Ready" and inv is None and role in ("advisor", "manager"):  # spec 6: advisor issues
         slot = st.empty()
         if st.button("Issue invoice", key=f"inv-{o['order_id']}", icon=":material/receipt_long:", width="stretch"):
             res = attempt(lambda: api.post(f"/orders/{o['order_id']}/invoice"), slot)
             if res is not None:
                 flash(f"Invoice {res['invoice_number']} issued.")
                 st.rerun()
-    if inv and inv["payment_status"] == "Pending" and role in ("accountant", "manager"):
+    if inv and inv["payment_status"] == "Pending" and role == "manager":  # accounting pays on the Invoices page; the board is read-only for them
         with st.form(f"pay-{inv['invoice_id']}", border=False):
             method = st.selectbox("Payment method", ["Cash", "Credit Card", "Bank Transfer"])
             go = st.form_submit_button("Record payment", icon=":material/payments:", width="stretch")

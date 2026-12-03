@@ -46,3 +46,27 @@ def test_every_trigger_message_has_a_friendly_text():
     texts = {m.replace("''", "'") for m in re.findall(r"MESSAGE_TEXT = '((?:[^']|'')*)'", ddl)}
     assert texts, "no trigger messages found"
     assert texts <= set(FRIENDLY), texts - set(FRIENDLY)
+
+
+@pytest.mark.parametrize("errno,msg,status,code", [
+    (1048, "Column 'first_name' cannot be null", 422, "VALIDATION"),
+    (1264, "Out of range value for column 'intake_mileage' at row 1", 422, "VALIDATION"),
+    (1406, "Data too long for column 'plate_number' at row 1", 422, "VALIDATION"),
+    (1213, "Deadlock found when trying to get lock; try restarting transaction", 409, "BUSY"),
+    (1205, "Lock wait timeout exceeded; try restarting transaction", 409, "BUSY"),
+])
+def test_translate_input_and_lock_errors(errno, msg, status, code):
+    e = translate(err(errno, msg))
+    assert (e.status, e.code) == (status, code)
+
+
+def test_settings_reject_short_jwt_secret(monkeypatch):
+    from app import config
+    monkeypatch.setenv("JWT_SECRET", "")
+    config.get_settings.cache_clear()
+    try:
+        with pytest.raises(RuntimeError):
+            config.get_settings()
+    finally:
+        monkeypatch.undo()
+        config.get_settings.cache_clear()
