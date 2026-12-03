@@ -38,7 +38,7 @@ def transaction() -> Iterator[DictCursor]:
         conn.close()
 
 
-def fetch_all(sql: str, params: Any = ()) -> list[dict]:
+def fetch_all(sql: str, params: Any = None) -> list[dict]:
     conn = connect()
     try:
         with conn.cursor() as cur:
@@ -48,6 +48,6 @@ def fetch_all(sql: str, params: Any = ()) -> list[dict]:
         conn.close()
 
 
-def fetch_one(sql: str, params: Any = ()) -> dict | None:
+def fetch_one(sql: str, params: Any = None) -> dict | None:
     rows = fetch_all(sql, params)
     return rows[0] if rows else None
