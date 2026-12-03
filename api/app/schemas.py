@@ -177,3 +177,29 @@ class StatusIn(Strict):
 
 class LeadIn(Strict):
     technician_id: int
+
+
+# --- Order lines ------------------------------------------------------------
+class LaborIn(Strict):
+    technician_id: int
+    operation_name: str = Field(min_length=1, max_length=100)
+    operation_category: Specialty
+    duration_hours: Decimal = Field(gt=0, le=24, max_digits=4, decimal_places=2)
+    # None -> BR-08 default (10 for Fleet customers, else 0). The 20% cap is the DB CHECK.
+    discount_rate: Decimal | None = Field(default=None, ge=0, max_digits=4, decimal_places=2)
+
+
+class LaborPatch(Strict):
+    technician_id: int | None = None
+    operation_name: str | None = Field(default=None, min_length=1, max_length=100)
+    duration_hours: Decimal | None = Field(default=None, gt=0, le=24, max_digits=4, decimal_places=2)
+    discount_rate: Decimal | None = Field(default=None, ge=0, max_digits=4, decimal_places=2)
+
+
+class PartLineIn(Strict):
+    part_id: int
+    quantity_used: int = Field(gt=0, le=10_000)
+
+
+class PartLinePatch(Strict):
+    quantity_used: int = Field(gt=0, le=10_000)
