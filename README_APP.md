@@ -23,10 +23,10 @@ python -m venv .venv
 docker compose up -d
 ```
 
-On the first start the container runs `sql/01_schema_ddl.sql` and `sql/02_data_seed.sql` (mounted read-only). Reset the sample data at any time:
+On the first start `docker/mysql/00_load_pitstop.sh` loads `sql/01_schema_ddl.sql` and `sql/02_data_seed.sql` (mounted read-only) as UTF-8. Always pass `--default-character-set=utf8mb4` when you feed these files to the container's `mysql` client; without it Turkish letters are stored double-encoded. Reset the sample data at any time:
 
 ```powershell
-Get-Content sql\02_data_seed.sql -Raw | docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" pitstop'
+Get-Content sql\02_data_seed.sql -Raw | docker compose exec -T db sh -c 'mysql --default-character-set=utf8mb4 -uroot -p"$MYSQL_ROOT_PASSWORD" pitstop'
 ```
 
 Start from an empty database: `docker compose down -v; docker compose up -d`.

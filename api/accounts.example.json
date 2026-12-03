@@ -1,0 +1,4 @@
+[
+  {"username": "advisor", "display_name": "Selin Aksoy", "role": "advisor", "technician_id": null, "password_hash": "<pbkdf2 hash>"},
+  {"username": "kemal", "display_name": "Kemal Sarıgül", "role": "technician", "technician_id": 1, "password_hash": "<pbkdf2 hash>"}
+]

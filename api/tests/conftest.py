@@ -18,7 +18,7 @@ SEED = REPO / "sql" / "02_data_seed.sql"
 def reload_seed() -> None:
     result = subprocess.run(
         ["docker", "compose", "exec", "-T", "db", "sh", "-c",
-         'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" pitstop'],
+         'mysql --default-character-set=utf8mb4 -uroot -p"$MYSQL_ROOT_PASSWORD" pitstop'],
         input=SEED.read_bytes(), cwd=REPO, capture_output=True,
     )
     if result.returncode != 0:
@@ -55,3 +55,15 @@ def sql():
         finally:
             conn.close()
     return run
+
+
+@pytest.fixture(scope="session")
+def headers():
+    """headers(role, technician_id=None) -> Authorization header with a fresh token."""
+    from app.auth import User, create_token
+
+    def make(role: str, technician_id: int | None = None) -> dict:
+        user = User(username=f"test-{role}", display_name=f"Test {role}", role=role,
+                    technician_id=technician_id)
+        return {"Authorization": f"Bearer {create_token(user)}"}
+    return make

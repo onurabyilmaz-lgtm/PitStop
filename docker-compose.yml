@@ -1,6 +1,7 @@
 # Local MySQL for the PitStop API and its tests.
-# Onur's SQL files are mounted read-only and run once, on first start,
-# in file-name order: schema (01) then seed (02). They are never modified.
+# Onur's SQL files (sql/) are mounted read-only and loaded once, on first
+# start, by docker/mysql/00_load_pitstop.sh: schema (01) then seed (02),
+# as UTF-8. They are never modified.
 services:
   db:
     image: mysql:8.0
@@ -16,8 +17,8 @@ services:
     ports:
       - "3307:3306"
     volumes:
-      - ./sql/01_schema_ddl.sql:/docker-entrypoint-initdb.d/01_schema_ddl.sql:ro
-      - ./sql/02_data_seed.sql:/docker-entrypoint-initdb.d/02_data_seed.sql:ro
+      - ./sql:/pitstop-sql:ro
+      - ./docker/mysql/00_load_pitstop.sh:/docker-entrypoint-initdb.d/00_load_pitstop.sh:ro
       - pitstop-data:/var/lib/mysql
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
