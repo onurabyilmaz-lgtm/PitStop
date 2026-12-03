@@ -58,7 +58,7 @@ The API tests run against the Docker database and reload the seed data, so do no
 .venv\Scripts\python -m pytest api\tests client\tests -q
 ```
 
-Test results (fresh database, 2026-12-03): **146 passed** — 125 API tests (including acceptance tests TC-01…TC-14) and 21 client tests.
+Test results (fresh database, 2026-12-03): **167 passed** — 125 API tests (including acceptance tests TC-01…TC-14) and 42 client tests, 21 of which drive the screens against a real API and database. Reload the seed (section 2) and rerun make_accounts.py afterwards: the tests leave their own records behind.
 
 ## 6. Roles and screens
 

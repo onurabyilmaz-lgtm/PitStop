@@ -64,8 +64,12 @@ with table:
             })
 
 with side:
-    part = st.selectbox("Part", parts, index=None, placeholder="Choose a part to work on",
-                        format_func=lambda p: f"{p['part_code']} · {p['part_name']} ({p['stock_quantity']} in stock)")
+    # Options are ids under a fixed key: the label carries the stock count, which changes after saving.
+    by_id = {p["part_id"]: p for p in parts}
+    picked = st.selectbox("Part", list(by_id), index=None, placeholder="Choose a part to work on", key="stock_part",
+                          format_func=lambda i: f"{by_id[i]['part_code']} · {by_id[i]['part_name']} "
+                                                f"({by_id[i]['stock_quantity']} in stock)")
+    part = by_id.get(picked)
     receive, edit, new, remove = st.tabs(["Receive", "Edit", "New part", "Delete"])
     with receive:
         with st.form("stock-in", border=False, clear_on_submit=True):

@@ -258,19 +258,20 @@ def _line_editor(api: ApiClient, detail: dict) -> None:
     with add_part:
         parts = load(lambda: api.get("/parts"), []) or []
         used = {p["part_id"] for p in detail["parts"]}
-        options = [p for p in parts if p["part_id"] not in used]
+        options = {p["part_id"]: p for p in parts if p["part_id"] not in used}
         with st.form(f"part-{oid}", border=False, clear_on_submit=True):
-            part = st.selectbox("Part", options, index=None, placeholder="Search by code or name",
-                                format_func=lambda p: f"{p['part_code']} · {p['part_name']} — {p['stock_quantity']} in stock")
+            part_id = st.selectbox("Part", list(options), index=None, placeholder="Search by code or name",
+                                   key=f"part-pick-{oid}", format_func=lambda i: f"{options[i]['part_code']} · "
+                                   f"{options[i]['part_name']} — {options[i]['stock_quantity']} in stock")
             qty = st.number_input("Quantity", min_value=1, max_value=10_000, value=1, step=1)
             go = st.form_submit_button("Add part", type="primary", width="stretch")
         slot = st.empty()
         if go:
-            if part is None:
+            if part_id is None:
                 slot.error("Choose a part.", icon=":material/error:")
             else:
                 res = attempt(lambda: api.post(f"/orders/{oid}/parts",
-                                               {"part_id": part["part_id"], "quantity_used": int(qty)}), slot)
+                                               {"part_id": part_id, "quantity_used": int(qty)}), slot)
                 if res is not None:
                     if res.get("warning"):
                         flash(res["warning"], icon=":material/inventory:")
@@ -289,7 +290,9 @@ def _line_editor(api: ApiClient, detail: dict) -> None:
         if not lines:
             st.caption("No lines to edit yet.")
             return
-        kind, lid, _, row = st.selectbox("Line", lines, format_func=lambda x: x[2], key=f"pick-{oid}")
+        by_key = {f"{kind}:{lid}": (kind, lid, label, row) for kind, lid, label, row in lines}
+        chosen = st.selectbox("Line", list(by_key), format_func=lambda k: by_key[k][2], key=f"pick-{oid}")
+        kind, lid, _, row = by_key[chosen]
         with st.form(f"edit-line-{oid}-{kind}-{lid}", border=False):
             if kind == "labor":
                 a, b = st.columns(2)

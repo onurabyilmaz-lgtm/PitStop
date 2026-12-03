@@ -33,9 +33,10 @@ if user.get("role") == "technician":
 else:
     st.html(c.section_title("Technician work", "Pick a technician to see the orders they lead."))
     techs = load(lambda: api.get("/technicians", active=True), []) or []
-    tech = st.selectbox("Technician", techs, format_func=lambda t: f"{t['first_name']} {t['last_name']} · "
-                                                                   f"{t['specialty']} · {t['active_lead_orders']}/2 active")
-    me = tech["technician_id"] if tech else None
+    by_id = {t["technician_id"]: t for t in techs}
+    me = st.selectbox("Technician", list(by_id), key="work_tech",
+                      format_func=lambda i: f"{by_id[i]['first_name']} {by_id[i]['last_name']} · "
+                                            f"{by_id[i]['specialty']} · {by_id[i]['active_lead_orders']}/2 active")
     orders = load(lambda: api.get("/orders", technician_id=me), []) if me else []
 
 active = [o for o in orders if o["status"] in OPEN]

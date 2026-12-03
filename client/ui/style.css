@@ -111,13 +111,14 @@
 /* ---- KPI tiles ----------------------------------------------------------------------------- */
 .kpi { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
        padding: .9rem 1rem; display: flex; flex-direction: column; gap: .2rem; box-shadow: var(--shadow);
-       border-top: 3px solid var(--line-strong); min-height: 104px; }
+       border-top: 3px solid var(--line-strong); min-height: 104px; container-type: inline-size; }
 .kpi--warn  { border-top-color: #D97706; }
 .kpi--alert { border-top-color: var(--alert); }
 .kpi--good  { border-top-color: var(--good); }
 .kpi--accent { border-top-color: var(--accent); }
 .kpi__label { font-size: .78rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
-.kpi__value { font-size: 1.7rem; font-weight: 600; color: var(--ink); letter-spacing: -.02em; }
+.kpi__value { font-size: clamp(1.05rem, 12cqi, 1.7rem); font-weight: 600; color: var(--ink); letter-spacing: -.02em;
+              white-space: nowrap; }
 .kpi__hint { font-size: .8rem; color: var(--muted); }
 
 /* ---- Order lifecycle ------------------------------------------------------------------------ */

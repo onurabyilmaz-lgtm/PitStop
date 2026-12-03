@@ -40,8 +40,11 @@ with table:
 with side:
     edit, new = st.tabs(["Edit", "Add technician"])
     with edit:
-        t = st.selectbox("Technician", techs, index=None, placeholder="Choose a technician",
-                         format_func=lambda t: f"{t['first_name']} {t['last_name']} · {t['specialty']}")
+        by_id = {x["technician_id"]: x for x in techs}
+        picked = st.selectbox("Technician", list(by_id), index=None, placeholder="Choose a technician", key="tech_pick",
+                              format_func=lambda i: f"{by_id[i]['first_name']} {by_id[i]['last_name']} · "
+                                                    f"{by_id[i]['specialty']}")
+        t = by_id.get(picked)
         if t is None:
             st.caption("Choose a technician to change the rate, specialty or status.")
         else:
