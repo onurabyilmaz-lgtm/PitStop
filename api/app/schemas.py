@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
 CustomerType = Literal["Individual", "Fleet"]
 FuelType = Literal["Gasoline", "Diesel", "LPG", "Hybrid", "Electric"]
@@ -36,9 +37,13 @@ class Patch(Strict):
 MAX_MILEAGE = 9_999_999
 
 
+# Same pattern as chk_vehicle_plate (D14): province 01-81, 1-3 letters, 2-4 digits.
+PLATE_PATTERN = re.compile(r"(0[1-9]|[1-7][0-9]|8[01])[A-Z]{1,3}[0-9]{2,4}")
+
+
 def normalize_plate(plate: str) -> str:
-    """Same normalization as D9 (trg_vehicle_bi): no spaces, upper case."""
-    return plate.replace(" ", "").upper()
+    """Same normalization as D9/D14 (trg_vehicle_bi): keep only letters and digits, upper case."""
+    return "".join(ch for ch in plate if ch.isalnum()).upper()
 
 
 # --- Customer ---------------------------------------------------------------
@@ -47,7 +52,7 @@ class CustomerIn(Strict):
     first_name: str = Field(min_length=1, max_length=50)
     last_name: str = Field(min_length=1, max_length=50)
     company_name: str | None = Field(default=None, max_length=120)
-    phone_number: str = Field(min_length=7, max_length=15)
+    phone_number: str = Field(min_length=7, max_length=20)
     email: str | None = Field(default=None, max_length=100, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     national_id_or_tax_no: str = Field(pattern=r"^\d{10,11}$")
 
@@ -69,7 +74,7 @@ class CustomerPatch(Patch):
     first_name: str | None = Field(default=None, min_length=1, max_length=50)
     last_name: str | None = Field(default=None, min_length=1, max_length=50)
     company_name: str | None = Field(default=None, max_length=120)
-    phone_number: str | None = Field(default=None, min_length=7, max_length=15)
+    phone_number: str | None = Field(default=None, min_length=7, max_length=20)
     email: str | None = Field(default=None, max_length=100, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     national_id_or_tax_no: str | None = Field(default=None, pattern=r"^\d{10,11}$")
 
@@ -93,8 +98,9 @@ class VehicleIn(Strict):
     @classmethod
     def _plate(cls, v: str) -> str:
         v = normalize_plate(v)
-        if not re.fullmatch(r"[A-Z0-9]{1,10}", v):
-            raise ValueError("plate must have 1 to 10 letters A-Z or digits")
+        if not PLATE_PATTERN.fullmatch(v):
+            raise PydanticCustomError(
+                "plate_format", "The plate must look like 34ABC123: province 01-81, 1-3 letters, 2-4 digits.")
         return v
 
     @field_validator("vin_number")

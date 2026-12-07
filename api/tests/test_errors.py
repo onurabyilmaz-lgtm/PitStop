@@ -48,6 +48,46 @@ def test_every_trigger_message_has_a_friendly_text():
     assert texts <= set(FRIENDLY), texts - set(FRIENDLY)
 
 
+def test_every_check_constraint_has_a_code():
+    import re
+    from app.errors import CHECK_CODES
+    ddl = (__import__("pathlib").Path(__file__).resolve().parents[2] / "sql" / "01_schema_ddl.sql").read_text("utf-8")
+    names = set(re.findall(r"CONSTRAINT\s+(chk_\w+)\s+CHECK", ddl))
+    assert names, "no CHECK constraints found"
+    assert names <= set(CHECK_CODES), names - set(CHECK_CODES)
+
+
+@pytest.mark.parametrize("name,code", [
+    ("chk_vehicle_plate", "D14"),
+    ("chk_customer_phone", "D15"),
+    ("chk_serviceorder_mileage", "D21"),
+    ("chk_invoice_tax_rate", "D22"),
+    ("chk_invoice_paid_after_issued", "D19"),
+])
+def test_data_quality_checks_use_decision_code(name, code):
+    e = translate(err(3819, f"Check constraint '{name}' is violated."))
+    assert (e.status, e.code) == (422, code)
+    assert "chk_" not in e.message
+
+
+def test_plate_normalized_like_trigger():
+    from app.schemas import VehicleIn, normalize_plate
+    assert normalize_plate(" 34-abc.12 ") == "34ABC12"
+    body = {"customer_id": 1, "vin_number": "A" * 17, "brand": "Fiat", "model": "Egea",
+            "model_year": 2021, "fuel_type": "Diesel"}
+    assert VehicleIn(plate_number="34-ABC-12", **body).plate_number == "34ABC12"
+    for bad in ("99ABC12", "00ABC12", "34ABCD12", "34ABC1", "34ŞĞİ12"):
+        with pytest.raises(ValueError, match="34ABC123"):
+            VehicleIn(plate_number=bad, **body)
+
+
+def test_formatted_phone_fits_the_schema():
+    from app.schemas import CustomerIn, CustomerPatch
+    assert CustomerIn(first_name="A", last_name="B", phone_number="+90 (555) 765 43 21",
+                      national_id_or_tax_no="12345678901").phone_number == "+90 (555) 765 43 21"
+    assert CustomerPatch(phone_number="+90 (555) 765 43 21").phone_number
+
+
 @pytest.mark.parametrize("errno,msg,status,code", [
     (1048, "Column 'first_name' cannot be null", 422, "VALIDATION"),
     (1264, "Out of range value for column 'intake_mileage' at row 1", 422, "VALIDATION"),

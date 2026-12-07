@@ -46,19 +46,58 @@ FRIENDLY: dict[str, str] = {
     "D10: invoice header is immutable": "An issued invoice cannot be changed.",
     "D10: paid invoice cannot revert": "A paid invoice cannot be set back to pending.",
     "D10: invoices cannot be deleted": "Invoices cannot be deleted.",
+    "D20: check-in time cannot be in the future": "The check-in time cannot be in the future.",
+    "D20: invoice date cannot be in the future": "The invoice date cannot be in the future.",
 }
 
 # Rules that describe invalid input rather than a conflict with stored data.
 UNPROCESSABLE_CODES = {"BR-09"}
 
+# Every CHECK constraint in sql/01_schema_ddl.sql -> (rule code, sentence shown to staff).
+# The code is the decision in docs/DEVIATIONS.md; "CHECK" where the report itself defines the rule.
 CHECK_CODES = {
-    "chk_orderlabor_discount": ("BR-08", "The discount cannot be more than 20%."),
-    "chk_serviceorder_insurance": ("BR-10", "Damage Repair needs the insurance company and claim number."),
-    "chk_serviceorder_est_delivery": ("BR-13", "The estimated delivery date cannot be before the check-in date."),
-    "chk_sparepart_stock": ("BR-01", "Not enough stock for this part."),
+    # Customer
     "chk_customer_fleet_company": ("CHECK", "A fleet customer needs a company name."),
+    "chk_customer_first_name": ("D13", "The first name cannot be blank."),
+    "chk_customer_last_name": ("D13", "The last name cannot be blank."),
+    "chk_customer_company_name": ("D13", "The company name cannot be blank; leave it empty instead."),
+    "chk_customer_phone": ("D15", "The phone number must have 10 digits after the leading 0, e.g. 0555 123 45 67."),
+    "chk_customer_national_id": ("D16", "The ID number must have 11 digits (TCKN) or the tax number 10 digits (VKN)."),
+    "chk_customer_email": ("D17", "The e-mail must look like name@example.com."),
+    # Technician
+    "chk_technician_hourly_rate": ("CHECK", "The hourly rate must be more than 0."),
+    "chk_technician_first_name": ("D13", "The first name cannot be blank."),
+    "chk_technician_last_name": ("D13", "The last name cannot be blank."),
+    # Spare part
+    "chk_sparepart_unit_price": ("CHECK", "The unit price cannot be negative."),
+    "chk_sparepart_stock": ("BR-01", "Not enough stock for this part."),
+    "chk_sparepart_threshold": ("CHECK", "The critical stock level cannot be negative."),
+    "chk_sparepart_part_name": ("D13", "The part name cannot be blank."),
+    # Vehicle
     "chk_vehicle_vin_length": ("CHECK", "The VIN must have exactly 17 characters."),
-    "chk_vehicle_model_year": ("CHECK", "The model year must be between 1980 and 2027."),
+    "chk_vehicle_vin_format": ("D18", "The VIN must have 17 capital letters A-Z or digits."),
+    "chk_vehicle_plate": ("D14", "The plate must look like 34ABC123: province 01-81, 1-3 letters, 2-4 digits."),
+    "chk_vehicle_brand": ("D13", "The brand cannot be blank."),
+    "chk_vehicle_model": ("D13", "The model cannot be blank."),
+    "chk_vehicle_model_year": ("D11", "The model year must be between 1980 and 2027."),
+    # Service order
+    "chk_serviceorder_est_delivery": (
+        "BR-13", "The estimated delivery date must be between the check-in date and 365 days after it."),
+    "chk_serviceorder_mileage": ("D21", "The mileage must be between 0 and 2,000,000 km."),
+    "chk_serviceorder_insurance": (
+        "BR-10", "Damage Repair needs the insurance company and claim number, and neither can be blank."),
+    "chk_serviceorder_delivered_at": ("CHECK", "A delivered order must record the delivery time."),
+    "chk_serviceorder_delivered_after_checkin": ("D19", "The delivery time cannot be before the check-in time."),
+    # Order lines
+    "chk_orderlabor_duration": ("CHECK", "The labor time must be more than 0 and at most 24 hours."),
+    "chk_orderlabor_hourly_rate": ("CHECK", "The applied hourly rate must be more than 0."),
+    "chk_orderlabor_discount": ("BR-08", "The discount cannot be more than 20%."),
+    "chk_orderpartusage_quantity": ("CHECK", "The quantity must be more than 0."),
+    "chk_orderpartusage_price": ("CHECK", "The sold price cannot be negative."),
+    # Invoice
+    "chk_invoice_tax_rate": ("D22", "The VAT rate must be 0, 1, 10 or 20%."),
+    "chk_invoice_paid_details": ("D10", "A paid invoice must record the payment time and method."),
+    "chk_invoice_paid_after_issued": ("D19", "The payment time cannot be before the invoice date."),
 }
 
 DUPLICATE_FIELDS = {
