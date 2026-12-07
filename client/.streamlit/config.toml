@@ -1,0 +1,41 @@
+# PitStop theme (spec section 8): graphite sidebar, warm canvas, one signal-orange accent.
+[server]
+enableStaticServing = true
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#C2410C"
+backgroundColor = "#F6F6F3"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#15171C"
+linkColor = "#C2410C"
+borderColor = "#E3E2DD"
+dataframeBorderColor = "#E3E2DD"
+dataframeHeaderBackgroundColor = "#F1F0EC"
+showWidgetBorder = true
+baseRadius = "0.5rem"
+buttonRadius = "0.5rem"
+baseFontSize = 15
+font = "Fira Sans:https://fonts.googleapis.com/css2?family=Fira+Sans:wght@400;500;600;700&display=swap"
+headingFont = "Fira Sans:https://fonts.googleapis.com/css2?family=Fira+Sans:wght@400;500;600;700&display=swap"
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+codeFont = "Fira Code:https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&display=swap"
+chartCategoricalColors = ["#C2410C", "#1D4ED8", "#15803D", "#A15C07", "#6D28D9", "#475569"]
+greenColor = "#15803D"
+redColor = "#B42318"
+orangeColor = "#C2410C"
+blueColor = "#1D4ED8"
+
+[theme.sidebar]
+backgroundColor = "#16181D"
+secondaryBackgroundColor = "#22252C"
+textColor = "#E8E8E4"
+borderColor = "#2E323A"
+primaryColor = "#F97316"
+showWidgetBorder = true

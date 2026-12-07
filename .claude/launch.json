@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "pitstop-api",
+      "runtimeExecutable": "C:/Users/eyüp/PIT-STOP/.venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "uvicorn", "app.main:app", "--app-dir", "api", "--port", "8000"],
+      "port": 8000
+    },
+    {
+      "name": "pitstop-client",
+      "runtimeExecutable": "C:/Users/eyüp/PIT-STOP/.venv/Scripts/python.exe",
+      "runtimeArgs": ["client/run_client.py"],
+      "port": 8501
+    }
+  ]
+}
