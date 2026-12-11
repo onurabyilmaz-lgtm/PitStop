@@ -1,11 +1,11 @@
-# PitStop — Business-Rule Test Results (Phase 4)
+# PitStop — Business-Rule Test Results (Phase 4, updated for D23–D25)
 
 | | |
 |---|---|
 | Script | `sql/tests/test_business_rules.sql` |
-| Run | 2026-12-03, MySQL 8.0.46, database `pitstop`, account `claude_dev` (via DBHub MCP, in file order) |
-| Schema | `sql/01_schema_ddl.sql` with the data-quality rules D12–D22 (on top of commit `893bfb0`) |
-| Result | **199 tests · 199 PASS · 0 FAIL** (131 rule tests + 68 data-quality tests) |
+| Run | 2026-12-07, MySQL 8.0.46, database `pitstop`, account `claude_dev` (same account as the DBHub MCP, whole file in file order) |
+| Schema | `sql/01_schema_ddl.sql` with the data-quality rules D12–D22 and the legal requirements D23–D25 (on top of commit `407f21f`) |
+| Result | **242 tests · 242 PASS · 0 FAIL** (131 rule tests + 68 data-quality tests + 43 legal-requirement tests) |
 
 ## How the tests work
 
@@ -57,6 +57,9 @@ Each rule has at least one valid and one invalid case. For rules that are pure s
 | D20 | 3 | 3 | 0 | check-in +2 h rejected, +30 min accepted, invoice tomorrow rejected |
 | D21 | 3 | 3 | 0 | 2,000,001 rejected, 2,000,000 accepted, update to 9,000,000 rejected |
 | D22 | 3 | 3 | 0 | 18 and 37.5 rejected, 10 accepted |
+| D23 | 27 | 27 | 0 | automatic number `PS2026000001`, +1 in issue order, manual / `''` / `X` rejected, column left out and explicit NULL accepted, no number used by rejected or rolled-back invoices (ROLLBACK, CHECK failure, duplicate order), year change to `PS2027000001`, audit view 0 rows and a forced gap reported |
+| D24 | 6 | 6 | 0 | 1 s earlier and 1990 rejected (no sequence row left), same time accepted, 2026 invoice after a 2027 invoice rejected |
+| D25 | 10 | 10 | 0 | `Ahmet Y.`, `0555 *** ** 01`, `a***@alanadi.com`, `*********60`, 10-digit tax number, fleet company name in full, NULL e-mail, no raw phone / e-mail / ID number / last name in the view, column list |
 
 ## D3 hand calculations
 
@@ -70,18 +73,20 @@ Under the earlier formula (rounding only at the end), invoice 2 would have shown
 
 ## Not covered by these tests
 
-- **Concurrency.** Two sessions adding the last part at the same moment (report 3.4) cannot be tested in a single session. The trigger reads the part row with `FOR UPDATE`, and `CHECK stock_quantity >= 0` is the second line of defense.
+- **Concurrency.** Two sessions adding the last part at the same moment (report 3.4) or issuing invoices at the same moment (D23) cannot be tested in a single session; see `sql/tests/concurrency_demo.sql` and the section below. The part trigger reads the part row with `FOR UPDATE`, and `CHECK stock_quantity >= 0` is the second line of defense.
+- **Year change (D23).** Test #226–231 move the session clock to 2027-01-04 with `SET TIMESTAMP` so that D20 accepts a 2027 invoice, and reset it with `SET TIMESTAMP = DEFAULT`.
 - **BR-05 warning and the BR-08 fleet default.** Both are application-tier by design; the database side is covered (`v_critical_stock`, discount cap).
 - **D20 uses the server clock.** Tests #183, #184 and #192 compute their times with `NOW()`, so they stay valid on any run date. The seed and all other tests use fixed past dates.
 
-## Attack and volume tests (2026-12-03)
+## Attack, volume and concurrency tests (2026-12-07)
 
 | Script | Result |
 |---|---|
-| `sql/tests/04_attack_tests.sql` | 41 attacks: **31 rejected, 10 accepted** (before D12–D22: 8 / 33). The open cases and their reasons are listed in `docs/DEVIATIONS.md`, section 2. |
-| `sql/tests/05_volume_test.sql` | 3000 full service cycles through all triggers in 19.8 s; stock consistent (6000 deducted = 6000 used); 3000 unique valid plates `34A0001`…`34C1000`; `v_invoice_summary` over 3033 invoices in 22 ms, single invoice by number via `uq_invoice_number` (`const`). |
+| `sql/tests/04_attack_tests.sql` | 41 attacks: **33 rejected, 8 accepted** (before D23–D25: 31 / 10; before D12–D22: 8 / 33). Closed by D23–D25: 23 (D24) and 35 (D23). The open cases and their reasons are listed in `docs/DEVIATIONS.md`, sections 2 and 3. |
+| `sql/tests/05_volume_test.sql` | 3000 full service cycles through all triggers in 24.0 s (19.8 s before D23; the extra time is the sequence lock and the D24 lookups); stock consistent (6000 deducted = 6000 used); 3000 unique valid plates `34A0001`…`34C1000`; invoices `PS2026000034`…`PS2026003033`, `InvoiceSequence.last_no = 3033` = 3033 invoices, `v_invoice_numbering_audit` **0 rows** (41 ms over 3033 invoices); `v_invoice_summary` over 3033 invoices in 29 ms, single invoice by number via `uq_invoice_number` (`const`). |
+| `sql/tests/concurrency_demo.sql`, scenario 3 | Run with two real connections (TAB A, TAB B). 3a: A inserts an invoice (`PS2026000034`) and keeps the transaction open; B's INSERT waits (still waiting after 2 s); A commits, B returns after 2007 ms with `PS2026000035`. 3b: A inserts `PS2026000036` and waits; B waits; A rolls back; B gets `PS2026000036`. Result: 3 invoices with consecutive numbers, `last_no = 36`, audit view 0 rows, no gap and no duplicate. |
 
-Both scripts leave test rows behind; `02_data_seed.sql` was run afterwards to restore the sample data (12 customers, 25 vehicles, 40 orders, 33 invoices).
+All scripts leave test rows behind; `02_data_seed.sql` was run afterwards to restore the sample data (12 customers, 25 vehicles, 40 orders, 33 invoices `PS2026000001`…`PS2026000033`, audit view 0 rows).
 
 ## All tests
 
@@ -286,3 +291,46 @@ Both scripts leave test rows behind; `02_data_seed.sql` was run afterwards to re
 | 197 | D19 | payment after the invoice date | no error | no error | PASS |
 | 198 | D19 | delivery time before check-in | error LIKE Check constraint 'chk_serviceorder_delivered_after_checkin'% | Check constraint 'chk_serviceorder_delivered_after_checkin' is violated. | PASS |
 | 199 | D19 | delivery after check-in | no error | no error | PASS |
+| 200 | D23 | first invoice of the year gets 000001 | value = PS2026000001 | PS2026000001 | PASS |
+| 201 | D23 | numbers follow the issue order, +1 each | value = PS2026000001,PS2026000002,PS2026000003,PS2026000004,PS2026000005 | PS2026000001,PS2026000002,PS2026000003,PS2026000004,PS2026000005 | PASS |
+| 202 | D23 | invoices rejected above (BR-03, BR-06, D10, D20, D22) used no number | value = 5 | 5 | PASS |
+| 203 | D23 | manual invoice number is rejected | error LIKE D23:% | D23: invoice number is assigned by the database | PASS |
+| 204 | D23 | empty string as invoice number is rejected | error LIKE D23:% | D23: invoice number is assigned by the database | PASS |
+| 205 | D23 | meaningless manual number X is rejected | error LIKE D23:% | D23: invoice number is assigned by the database | PASS |
+| 206 | D23 | invoice_number left out of the INSERT | no error | no error | PASS |
+| 207 | D23 | next number after the rejected manual numbers (no gap) | value = PS2026000006 | PS2026000006 | PASS |
+| 208 | D23 | explicit NULL number counts as not given | no error | no error | PASS |
+| 209 | D23 | consecutive invoice gets +1 | value = PS2026000007 | PS2026000007 | PASS |
+| 210 | D23 | number seen inside the rolled-back transaction | value = PS2026000008 | PS2026000008 | PASS |
+| 211 | D23 | rolled-back invoice is gone | value = 0 | 0 | PASS |
+| 212 | D23 | sequence unchanged after the ROLLBACK | value = 7 | 7 | PASS |
+| 213 | D23 | invoice issued again after the ROLLBACK | no error | no error | PASS |
+| 214 | D23 | rolled-back number is reused, no gap | value = PS2026000008 | PS2026000008 | PASS |
+| 215 | D23 | invoice rejected by a CHECK after numbering (VAT 18) | error LIKE Check constraint 'chk_invoice_tax_rate'% | Check constraint 'chk_invoice_tax_rate' is violated. | PASS |
+| 216 | D23 | second invoice for the same order | error LIKE Duplicate entry '62' for key%uq_invoice_order% | Duplicate entry '62' for key 'invoice.uq_invoice_order' | PASS |
+| 217 | D23 | failed statements used no number | value = 8 | 8 | PASS |
+| 218 | D24 | invoice dated 1 second before the last invoice | error LIKE D24:% | D24: invoice date is earlier than the last issued invoice | PASS |
+| 219 | D24 | back-dated invoice from 1990 | error LIKE D24:% | D24: invoice date is earlier than the last issued invoice | PASS |
+| 220 | D24 | rejected 1990 invoice left no sequence row | value = 0 | 0 | PASS |
+| 221 | D24 | invoice with the same time as the last invoice | no error | no error | PASS |
+| 222 | D24 | same-time invoice gets the next number | value = PS2026000009 | PS2026000009 | PASS |
+| 223 | D23 | v_invoice_numbering_audit returns 0 rows | value = 0 | 0 | PASS |
+| 224 | D23 | audit view reports a forced gap | value = PS2026000011: gap: previous number is not this number - 1 | PS2026000011: gap: previous number is not this number - 1 | PASS |
+| 225 | D23 | audit view back to 0 rows after the ROLLBACK | value = 0 | 0 | PASS |
+| 226 | D23 | first invoice of 2027 | no error | no error | PASS |
+| 227 | D23 | new year restarts at 000001 | value = PS2027000001 | PS2027000001 | PASS |
+| 228 | D23 | second invoice of 2027 | no error | no error | PASS |
+| 229 | D23 | second 2027 invoice gets 000002 | value = PS2027000002 | PS2027000002 | PASS |
+| 230 | D23 | 2026 counter is kept | value = 9 | 9 | PASS |
+| 231 | D24 | 2026 invoice after the first 2027 invoice | error LIKE D24:% | D24: invoice date is earlier than the last issued invoice | PASS |
+| 232 | D23 | audit view returns 0 rows over two years | value = 0 | 0 | PASS |
+| 233 | D25 | name shows first name and last-name initial | value = Ahmet Y. | Ahmet Y. | PASS |
+| 234 | D25 | phone shows area code and last 2 digits | value = 0555 *** ** 01 | 0555 *** ** 01 | PASS |
+| 235 | D25 | e-mail shows first character and domain | value = a***@alanadi.com | a***@alanadi.com | PASS |
+| 236 | D25 | national ID shows the last 2 digits only | value = *********60 | *********60 | PASS |
+| 237 | D25 | fleet: 10-digit tax number shows the last 2 digits | value = ********02 | ********02 | PASS |
+| 238 | D25 | fleet: company name is not masked | value = Test Kurye Ltd | Test Kurye Ltd | PASS |
+| 239 | D25 | missing e-mail stays NULL | value = 1 | 1 | PASS |
+| 240 | D25 | every customer is listed | value = 1 | 1 | PASS |
+| 241 | D25 | no raw phone, e-mail, ID number or last name in the view | value = 0 | 0 | PASS |
+| 242 | D25 | view exposes only the masked columns | value = customer_id,customer_type,company_name,customer_name,phone_number,email,national_id_or_tax_no,created_at | customer_id,customer_type,company_name,customer_name,phone_number,email,national_id_or_tax_no,created_at | PASS |

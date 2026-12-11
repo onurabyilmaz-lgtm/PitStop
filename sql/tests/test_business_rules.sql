@@ -23,6 +23,7 @@ USE pitstop;
 -- 0. Start from empty tables
 -- -----------------------------------------------------------------------------
 SET FOREIGN_KEY_CHECKS = 0;
+TRUNCATE TABLE InvoiceSequence;
 TRUNCATE TABLE Invoice;
 TRUNCATE TABLE OrderPartUsage;
 TRUNCATE TABLE OrderLabor;
@@ -297,16 +298,16 @@ UPDATE ServiceOrder SET status = 'Testing'     WHERE order_id = 3;
 UPDATE ServiceOrder SET status = 'Ready'       WHERE order_id = 3;
 
 CALL zz_expect_error('BR-06', 'invoice for an order without lines',
-    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at) VALUES (90, 3, 'PS-TEST-0090', '2026-11-02 12:00:00')",
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (90, 3, '2026-11-02 12:00:00')",
     'BR-06:%');
 CALL zz_expect_error('BR-03', 'invoice for an order that is not Ready',
-    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at) VALUES (90, 2, 'PS-TEST-0090', '2026-11-02 12:00:00')",
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (90, 2, '2026-11-02 12:00:00')",
     'BR-03:%');
 CALL zz_expect_error('D10', 'paid invoice without payment method (insert)',
-    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at, payment_status) VALUES (90, 1, 'PS-TEST-0090', '2026-11-02 12:00:00', 'Paid')",
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at, payment_status) VALUES (90, 1, '2026-11-02 12:00:00', 'Paid')",
     'D10:%');
 CALL zz_expect_ok('BR-03', 'invoice for a Ready order',
-    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at) VALUES (1, 1, 'PS-TEST-0001', '2026-11-02 12:00:00')");
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (1, 1, '2026-11-02 12:00:00')");
 
 CALL zz_expect_error('BR-11', 'no new labor line after the invoice',
     "INSERT INTO OrderLabor (labor_id, order_id, technician_id, operation_name, operation_category, duration_hours) VALUES (90, 1, 1, 'Extra work', 'Engine', 1.00)",
@@ -497,7 +498,7 @@ CALL zz_check('BR-02', 'technician with 0 active orders is available', '1',
     (SELECT is_available FROM v_technician_workload WHERE technician_id = 4));
 
 CALL zz_expect_ok('BR-03', 'invoice for the fleet order',
-    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at) VALUES (2, 2, 'PS-TEST-0002', '2026-11-05 12:00:00')");
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (2, 2, '2026-11-05 12:00:00')");
 CALL zz_check('D3', 'fleet invoice labor_total (sum of rounded lines)', '701.30',
     (SELECT labor_total FROM v_invoice_summary WHERE invoice_id = 2));
 CALL zz_check('D3', 'fleet invoice parts_total', '120.00',
@@ -530,7 +531,7 @@ UPDATE ServiceOrder SET status = 'Testing'     WHERE order_id = 8;
 UPDATE ServiceOrder SET status = 'Ready'       WHERE order_id = 8;
 
 CALL zz_expect_ok('D10', 'invoice paid on insert with a method',
-    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at, payment_status, payment_method) VALUES (3, 8, 'PS-TEST-0003', '2026-11-05 13:00:00', 'Paid', 'Bank Transfer')");
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at, payment_status, payment_method) VALUES (3, 8, '2026-11-05 13:00:00', 'Paid', 'Bank Transfer')");
 CALL zz_check('D10', 'paid_at filled on insert', '1',
     (SELECT paid_at IS NOT NULL FROM Invoice WHERE invoice_id = 3));
 CALL zz_check('D3', '90.045 line rounds to 90.05', '90.05',
@@ -551,7 +552,7 @@ UPDATE ServiceOrder SET status = 'Testing'     WHERE order_id = 4;
 UPDATE ServiceOrder SET status = 'Ready'       WHERE order_id = 4;
 
 CALL zz_expect_ok('BR-06', 'invoice for an order with only part lines',
-    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at) VALUES (4, 4, 'PS-TEST-0004', '2026-11-05 14:00:00')");
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (4, 4, '2026-11-05 14:00:00')");
 CALL zz_check('BR-05', 'v_critical_stock lists stock = threshold', '1',
     (SELECT COUNT(*) FROM v_critical_stock WHERE part_id = 4));
 CALL zz_check('BR-05', 'v_critical_stock skips stock above threshold', '0',
@@ -753,16 +754,16 @@ UPDATE ServiceOrder SET status = 'Testing'     WHERE order_id = 52;
 UPDATE ServiceOrder SET status = 'Ready'       WHERE order_id = 52;
 
 CALL zz_expect_error('D20', 'invoice dated tomorrow',
-    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at) VALUES (50, 52, 'PS-TEST-0050', NOW() + INTERVAL 1 DAY)",
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (50, 52, NOW() + INTERVAL 1 DAY)",
     'D20:%');
 CALL zz_expect_error('D22', 'VAT rate 18 is not a valid rate',
-    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at, tax_rate) VALUES (50, 52, 'PS-TEST-0050', '2026-11-21 10:00:00', 18.00)",
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at, tax_rate) VALUES (50, 52, '2026-11-21 10:00:00', 18.00)",
     "Check constraint 'chk_invoice_tax_rate'%");
 CALL zz_expect_error('D22', 'VAT rate 37.5 is not a valid rate',
-    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at, tax_rate) VALUES (50, 52, 'PS-TEST-0050', '2026-11-21 10:00:00', 37.50)",
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at, tax_rate) VALUES (50, 52, '2026-11-21 10:00:00', 37.50)",
     "Check constraint 'chk_invoice_tax_rate'%");
 CALL zz_expect_ok('D22', 'invoice with the reduced VAT rate 10 (past date, D20)',
-    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at, tax_rate) VALUES (50, 52, 'PS-TEST-0050', '2026-11-21 10:00:00', 10.00)");
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at, tax_rate) VALUES (50, 52, '2026-11-21 10:00:00', 10.00)");
 CALL zz_expect_error('D19', 'payment time before the invoice date',
     "UPDATE Invoice SET payment_status = 'Paid', payment_method = 'Cash', paid_at = '2026-11-20 09:00:00' WHERE invoice_id = 50",
     "Check constraint 'chk_invoice_paid_after_issued'%");
@@ -775,7 +776,180 @@ CALL zz_expect_ok('D19', 'delivery after check-in',
     "UPDATE ServiceOrder SET status = 'Delivered', delivered_at = '2026-11-21 11:00:00' WHERE order_id = 52");
 
 -- -----------------------------------------------------------------------------
--- 17. Results
+-- 17. Legal requirements (D23-D25): gap-free invoice numbers, date order,
+--     KVKK masking. New rows use ids 60-69: customer 60, technician 60,
+--     vehicles 60-66, orders 60-66 (all Ready with one labor line).
+-- Invoices so far, in issue order: 1, 2, 3, 4 and 50 (last: 2026-11-21 10:00).
+-- -----------------------------------------------------------------------------
+
+-- D23: numbers of the invoices issued in the sections above
+CALL zz_check('D23', 'first invoice of the year gets 000001', 'PS2026000001',
+    (SELECT invoice_number FROM Invoice WHERE invoice_id = 1));
+CALL zz_check('D23', 'numbers follow the issue order, +1 each', 'PS2026000001,PS2026000002,PS2026000003,PS2026000004,PS2026000005',
+    (SELECT GROUP_CONCAT(invoice_number ORDER BY issued_at SEPARATOR ',') FROM Invoice));
+CALL zz_check('D23', 'invoices rejected above (BR-03, BR-06, D10, D20, D22) used no number', '5',
+    (SELECT last_no FROM InvoiceSequence WHERE seq_year = 2026));
+
+-- setup: customer 60, technician 60 and seven Ready orders
+INSERT INTO Customer (customer_id, customer_type, first_name, last_name, company_name, phone_number, email, national_id_or_tax_no) VALUES
+    (60, 'Individual', 'Ahmet', 'Yılmaz', NULL, '0555 000 60 01', 'ahmet.yilmaz@alanadi.com', '12345678960');
+INSERT INTO Technician (technician_id, first_name, last_name, specialty, hourly_rate, hire_date)
+VALUES (60, 'Legal', 'EngineLR', 'Engine', 500.00, '2024-01-01');
+INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES
+    (60, 60, '34 LR 060', 'VINTEST0000000060', 'Fiat', 'Egea', 2020, 'Diesel'),
+    (61, 60, '34 LR 061', 'VINTEST0000000061', 'Fiat', 'Egea', 2020, 'Diesel'),
+    (62, 60, '34 LR 062', 'VINTEST0000000062', 'Fiat', 'Egea', 2020, 'Diesel'),
+    (63, 60, '34 LR 063', 'VINTEST0000000063', 'Fiat', 'Egea', 2020, 'Diesel'),
+    (64, 60, '34 LR 064', 'VINTEST0000000064', 'Fiat', 'Egea', 2020, 'Diesel'),
+    (65, 60, '34 LR 065', 'VINTEST0000000065', 'Fiat', 'Egea', 2020, 'Diesel'),
+    (66, 60, '34 LR 066', 'VINTEST0000000066', 'Fiat', 'Egea', 2020, 'Diesel');
+
+DROP PROCEDURE IF EXISTS zz_ready_order;
+DELIMITER $$
+-- Order p_order on vehicle p_order, checked in on 2026-11-22, one labor line, Ready.
+CREATE PROCEDURE zz_ready_order(IN p_order INT)
+BEGIN
+    INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage)
+    VALUES (p_order, p_order, 60, 'Repair', '2026-11-22 08:00:00', '2026-11-23', 1000);
+    INSERT INTO OrderLabor (labor_id, order_id, technician_id, operation_name, operation_category, duration_hours)
+    VALUES (p_order, p_order, 60, 'Legal test work', 'Engine', 1.00);
+    UPDATE ServiceOrder SET status = 'In Progress' WHERE order_id = p_order;
+    UPDATE ServiceOrder SET status = 'Testing'     WHERE order_id = p_order;
+    UPDATE ServiceOrder SET status = 'Ready'       WHERE order_id = p_order;
+END$$
+DELIMITER ;
+CALL zz_ready_order(60);
+CALL zz_ready_order(61);
+CALL zz_ready_order(62);
+CALL zz_ready_order(63);
+CALL zz_ready_order(64);
+CALL zz_ready_order(65);
+CALL zz_ready_order(66);
+
+-- D23: manual numbers are rejected, the database assigns the next number
+CALL zz_expect_error('D23', 'manual invoice number is rejected',
+    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at) VALUES (60, 60, 'PS2026000006', '2026-11-22 12:00:00')",
+    'D23:%');
+CALL zz_expect_error('D23', 'empty string as invoice number is rejected',
+    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at) VALUES (60, 60, '', '2026-11-22 12:00:00')",
+    'D23:%');
+CALL zz_expect_error('D23', 'meaningless manual number X is rejected',
+    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at) VALUES (60, 60, 'X', '2026-11-22 12:00:00')",
+    'D23:%');
+CALL zz_expect_ok('D23', 'invoice_number left out of the INSERT',
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (60, 60, '2026-11-22 12:00:00')");
+CALL zz_check('D23', 'next number after the rejected manual numbers (no gap)', 'PS2026000006',
+    (SELECT invoice_number FROM Invoice WHERE invoice_id = 60));
+CALL zz_expect_ok('D23', 'explicit NULL number counts as not given',
+    "INSERT INTO Invoice (invoice_id, order_id, invoice_number, issued_at) VALUES (61, 61, NULL, '2026-11-22 13:00:00')");
+CALL zz_check('D23', 'consecutive invoice gets +1', 'PS2026000007',
+    (SELECT invoice_number FROM Invoice WHERE invoice_id = 61));
+
+-- D23: a rolled-back invoice does not use up its number
+START TRANSACTION;
+INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (62, 62, '2026-11-22 14:00:00');
+SET @zz_rolled_back_no = (SELECT invoice_number FROM Invoice WHERE invoice_id = 62);
+ROLLBACK;
+CALL zz_check('D23', 'number seen inside the rolled-back transaction', 'PS2026000008', @zz_rolled_back_no);
+CALL zz_check('D23', 'rolled-back invoice is gone', '0',
+    (SELECT COUNT(*) FROM Invoice WHERE invoice_id = 62));
+CALL zz_check('D23', 'sequence unchanged after the ROLLBACK', '7',
+    (SELECT last_no FROM InvoiceSequence WHERE seq_year = 2026));
+CALL zz_expect_ok('D23', 'invoice issued again after the ROLLBACK',
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (62, 62, '2026-11-22 14:00:00')");
+CALL zz_check('D23', 'rolled-back number is reused, no gap', 'PS2026000008',
+    (SELECT invoice_number FROM Invoice WHERE invoice_id = 62));
+
+-- D23: an invoice that fails after the trigger numbered it uses up no number
+CALL zz_expect_error('D23', 'invoice rejected by a CHECK after numbering (VAT 18)',
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at, tax_rate) VALUES (63, 63, '2026-11-22 15:00:00', 18.00)",
+    "Check constraint 'chk_invoice_tax_rate'%");
+CALL zz_expect_error('D23', 'second invoice for the same order',
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (69, 62, '2026-11-22 15:00:00')",
+    "Duplicate entry '62' for key%uq_invoice_order%");
+CALL zz_check('D23', 'failed statements used no number', '8',
+    (SELECT last_no FROM InvoiceSequence WHERE seq_year = 2026));
+
+-- D24: no invoice dated before the last issued invoice
+CALL zz_expect_error('D24', 'invoice dated 1 second before the last invoice',
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (63, 63, '2026-11-22 13:59:59')",
+    'D24:%');
+CALL zz_expect_error('D24', 'back-dated invoice from 1990',
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (63, 63, '1990-06-01 00:00:00')",
+    'D24:%');
+CALL zz_check('D24', 'rejected 1990 invoice left no sequence row', '0',
+    (SELECT COUNT(*) FROM InvoiceSequence WHERE seq_year = 1990));
+CALL zz_expect_ok('D24', 'invoice with the same time as the last invoice',
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (63, 63, '2026-11-22 14:00:00')");
+CALL zz_check('D24', 'same-time invoice gets the next number', 'PS2026000009',
+    (SELECT invoice_number FROM Invoice WHERE invoice_id = 63));
+
+-- D23 / D24: the audit view
+CALL zz_check('D23', 'v_invoice_numbering_audit returns 0 rows', '0',
+    (SELECT COUNT(*) FROM v_invoice_numbering_audit));
+-- setup: force a gap inside a transaction, read the audit, roll back
+START TRANSACTION;
+UPDATE InvoiceSequence SET last_no = last_no + 1 WHERE seq_year = 2026;
+INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (64, 64, '2026-11-22 16:00:00');
+SET @zz_audit = (SELECT GROUP_CONCAT(CONCAT(invoice_number, ': ', problem)) FROM v_invoice_numbering_audit);
+ROLLBACK;
+CALL zz_check('D23', 'audit view reports a forced gap', 'PS2026000011: gap: previous number is not this number - 1', @zz_audit);
+CALL zz_check('D23', 'audit view back to 0 rows after the ROLLBACK', '0',
+    (SELECT COUNT(*) FROM v_invoice_numbering_audit));
+
+-- D23 / D24: year change. SET TIMESTAMP moves this session's clock to
+-- 4 January 2027, so D20 (no future invoice) accepts 2027 dates.
+SET TIMESTAMP = UNIX_TIMESTAMP('2027-01-04 09:00:00');
+CALL zz_expect_ok('D23', 'first invoice of 2027',
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (64, 64, '2027-01-04 08:30:00')");
+CALL zz_check('D23', 'new year restarts at 000001', 'PS2027000001',
+    (SELECT invoice_number FROM Invoice WHERE invoice_id = 64));
+CALL zz_expect_ok('D23', 'second invoice of 2027',
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (65, 65, '2027-01-04 08:45:00')");
+CALL zz_check('D23', 'second 2027 invoice gets 000002', 'PS2027000002',
+    (SELECT invoice_number FROM Invoice WHERE invoice_id = 65));
+CALL zz_check('D23', '2026 counter is kept', '9',
+    (SELECT last_no FROM InvoiceSequence WHERE seq_year = 2026));
+CALL zz_expect_error('D24', '2026 invoice after the first 2027 invoice',
+    "INSERT INTO Invoice (invoice_id, order_id, issued_at) VALUES (66, 66, '2026-12-31 23:00:00')",
+    'D24:%');
+SET TIMESTAMP = DEFAULT;
+CALL zz_check('D23', 'audit view returns 0 rows over two years', '0',
+    (SELECT COUNT(*) FROM v_invoice_numbering_audit));
+
+-- D25: KVKK masking view
+CALL zz_check('D25', 'name shows first name and last-name initial', 'Ahmet Y.',
+    (SELECT customer_name FROM v_customer_masked WHERE customer_id = 60));
+CALL zz_check('D25', 'phone shows area code and last 2 digits', '0555 *** ** 01',
+    (SELECT phone_number FROM v_customer_masked WHERE customer_id = 60));
+CALL zz_check('D25', 'e-mail shows first character and domain', 'a***@alanadi.com',
+    (SELECT email FROM v_customer_masked WHERE customer_id = 60));
+CALL zz_check('D25', 'national ID shows the last 2 digits only', '*********60',
+    (SELECT national_id_or_tax_no FROM v_customer_masked WHERE customer_id = 60));
+CALL zz_check('D25', 'fleet: 10-digit tax number shows the last 2 digits', '********02',
+    (SELECT national_id_or_tax_no FROM v_customer_masked WHERE customer_id = 2));
+CALL zz_check('D25', 'fleet: company name is not masked', 'Test Kurye Ltd',
+    (SELECT company_name FROM v_customer_masked WHERE customer_id = 2));
+CALL zz_check('D25', 'missing e-mail stays NULL', '1',
+    (SELECT email IS NULL FROM v_customer_masked WHERE customer_id = 1));
+CALL zz_check('D25', 'every customer is listed', '1',
+    (SELECT (SELECT COUNT(*) FROM v_customer_masked) = (SELECT COUNT(*) FROM Customer)));
+CALL zz_check('D25', 'no raw phone, e-mail, ID number or last name in the view', '0',
+    (SELECT COUNT(*)
+     FROM v_customer_masked m
+     JOIN Customer c ON c.customer_id = m.customer_id
+     WHERE LOCATE(c.phone_number, CONCAT_WS('|', m.customer_name, m.phone_number, m.email, m.national_id_or_tax_no)) > 0
+        OR LOCATE(c.email, CONCAT_WS('|', m.customer_name, m.phone_number, m.email, m.national_id_or_tax_no)) > 0
+        OR LOCATE(c.national_id_or_tax_no, CONCAT_WS('|', m.customer_name, m.phone_number, m.email, m.national_id_or_tax_no)) > 0
+        OR (CHAR_LENGTH(TRIM(c.last_name)) > 1 AND LOCATE(TRIM(c.last_name), m.customer_name) > 0)));
+CALL zz_check('D25', 'view exposes only the masked columns',
+    'customer_id,customer_type,company_name,customer_name,phone_number,email,national_id_or_tax_no,created_at',
+    (SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY ORDINAL_POSITION SEPARATOR ',')
+     FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = 'pitstop' AND TABLE_NAME = 'v_customer_masked'));
+
+-- -----------------------------------------------------------------------------
+-- 18. Results
 -- -----------------------------------------------------------------------------
 SELECT COUNT(*) AS tests,
        SUM(result = 'PASS') AS passed,
@@ -787,9 +961,10 @@ FROM zz_test_result
 ORDER BY test_no;
 
 -- -----------------------------------------------------------------------------
--- 18. Cleanup: empty the tables again and remove the harness
+-- 19. Cleanup: empty the tables again and remove the harness
 -- -----------------------------------------------------------------------------
 SET FOREIGN_KEY_CHECKS = 0;
+TRUNCATE TABLE InvoiceSequence;
 TRUNCATE TABLE Invoice;
 TRUNCATE TABLE OrderPartUsage;
 TRUNCATE TABLE OrderLabor;
@@ -800,6 +975,7 @@ TRUNCATE TABLE Technician;
 TRUNCATE TABLE Customer;
 SET FOREIGN_KEY_CHECKS = 1;
 
+DROP PROCEDURE IF EXISTS zz_ready_order;
 DROP PROCEDURE IF EXISTS zz_check;
 DROP PROCEDURE IF EXISTS zz_expect_error;
 DROP PROCEDURE IF EXISTS zz_expect_ok;

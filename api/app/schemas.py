@@ -34,7 +34,7 @@ class Patch(Strict):
         return data
 
 
-MAX_MILEAGE = 9_999_999
+MAX_MILEAGE = 2_000_000  # D21: chk_serviceorder_mileage
 
 
 # Same pattern as chk_vehicle_plate (D14): province 01-81, 1-3 letters, 2-4 digits.

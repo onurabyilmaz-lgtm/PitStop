@@ -8,7 +8,9 @@
 -- Her saldırı için beklenti: veritabanı bu veriyi REDDETMELİ.
 --   SAVUNDU = veritabanı reddetti (iyi)
 --   ACIK    = kötü veri kabul edildi (zayıflık)
--- Seed verisinin üzerine 900+ id'lerle çalışır. Her saldırı kendi
+-- Seed verisinin üzerine 900+ id'lerle çalışır.
+-- Fatura numarasını veritabanı verir (D23); faturalı saldırılar numara
+-- göndermez, yalnızca 'Fatura no' saldırıları (#35, #36) elle numara dener. Her saldırı kendi
 -- transaction'ında yapılır ve ROLLBACK ile geri alınır.
 -- =============================================================================
 
@@ -130,16 +132,16 @@ CALL zz_attack('Tarih', 'Tahmini teslim 2099',
  "UPDATE ServiceOrder SET status='Cancelled' WHERE order_id=901",
  "INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, estimated_delivery_date, intake_mileage) VALUES (902, 901, 901, 'Repair', '2099-12-31', 60000)");
 CALL zz_attack('Tarih', 'Teslim zamanı kabulden ÖNCE (2000 yılı)',
- "INSERT INTO Invoice (order_id, invoice_number, payment_status, payment_method) VALUES (901, 'ATK-INV-901', 'Paid', 'Cash')",
+ "INSERT INTO Invoice (order_id, payment_status, payment_method) VALUES (901, 'Paid', 'Cash')",
  "UPDATE ServiceOrder SET status='Delivered', delivered_at='2000-01-01 00:00:00' WHERE order_id=901");
 CALL zz_attack('Tarih', 'Ödeme zamanı fatura tarihinden ÖNCE (1999)', NULL,
- "INSERT INTO Invoice (order_id, invoice_number, payment_status, payment_method, paid_at) VALUES (901, 'ATK-INV-901', 'Paid', 'Cash', '1999-01-01 00:00:00')");
+ "INSERT INTO Invoice (order_id, payment_status, payment_method, paid_at) VALUES (901, 'Paid', 'Cash', '1999-01-01 00:00:00')");
 CALL zz_attack('Tarih', 'Fatura tarihi 1990 (geriye tarihli fatura)', NULL,
- "INSERT INTO Invoice (order_id, invoice_number, issued_at) VALUES (901, 'ATK-INV-901', '1990-06-01 00:00:00')");
+ "INSERT INTO Invoice (order_id, issued_at) VALUES (901, '1990-06-01 00:00:00')");
 CALL zz_attack('Tarih', 'Fatura tarihi 2038-02-01 (TIMESTAMP sınırı)', NULL,
- "INSERT INTO Invoice (order_id, invoice_number, issued_at) VALUES (901, 'ATK-INV-901', '2038-02-01 00:00:00')");
+ "INSERT INTO Invoice (order_id, issued_at) VALUES (901, '2038-02-01 00:00:00')");
 CALL zz_attack('Tarih', 'Geçmişe ödeme: Pending faturayı Paid yapıp paid_at = 2001',
- "INSERT INTO Invoice (order_id, invoice_number) VALUES (901, 'ATK-INV-901')",
+ "INSERT INTO Invoice (order_id) VALUES (901)",
  "UPDATE Invoice SET payment_status='Paid', payment_method='Cash', paid_at='2001-01-01' WHERE order_id=901");
 
 -- =============================================================================
@@ -165,9 +167,9 @@ CALL zz_attack('Fiyat', 'İşçilik saat ücreti 0,01 TL', NULL,
 CALL zz_attack('Fiyat', 'Teknisyen saat ücreti 999.999,99 TL', NULL,
  "UPDATE Technician SET hourly_rate = 999999.99 WHERE technician_id = 901");
 CALL zz_attack('KDV', 'KDV oranı %0', NULL,
- "INSERT INTO Invoice (order_id, invoice_number, tax_rate) VALUES (901, 'ATK-INV-901', 0)");
+ "INSERT INTO Invoice (order_id, tax_rate) VALUES (901, 0)");
 CALL zz_attack('KDV', 'KDV oranı %37,5 (Türkiye''de olmayan oran)', NULL,
- "INSERT INTO Invoice (order_id, invoice_number, tax_rate) VALUES (901, 'ATK-INV-901', 37.5)");
+ "INSERT INTO Invoice (order_id, tax_rate) VALUES (901, 37.5)");
 CALL zz_attack('Fatura no', 'Fatura numarası anlamsız: X', NULL,
  "INSERT INTO Invoice (order_id, invoice_number) VALUES (901, 'X')");
 CALL zz_attack('Fatura no', 'Mevcut fatura no küçük harfle tekrar', NULL,

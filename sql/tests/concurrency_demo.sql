@@ -27,6 +27,11 @@
 --               plain SELECT (the race in the report table), but the BR-01
 --               trigger reads the row with FOR UPDATE, so B still waits and
 --               is still rejected. No double allocation in either case.
+--   Scenario 3: two advisors issue an invoice at the same moment (D23). The
+--               invoice trigger locks the year's InvoiceSequence row, so
+--               advisor B waits until A commits and then gets A's number + 1.
+--               If A rolls back instead, B gets the number A would have had:
+--               no gap and no duplicate.
 -- =============================================================================
 
 
@@ -167,3 +172,95 @@ SELECT usage_id, order_id, part_id, quantity_used FROM OrderPartUsage WHERE part
 -- Run 02_data_seed.sql to remove them completely.
 UPDATE ServiceOrder SET status = 'Cancelled' WHERE order_id IN (9001, 9002);
 SELECT part_id, stock_quantity FROM SparePart WHERE part_id = 9001;
+
+
+-- =============================================================================
+-- SCENARIO 3: two advisors issue an invoice at the same moment (D23)
+-- Needs the master data from step 0.2 (customer 9001). Independent of
+-- scenarios 1 and 2.
+-- =============================================================================
+
+-- [TAB A] Step 3.0 - four Ready orders (9003-9006) with one labor line each,
+-- led by a second demo technician. Ready orders do not count for BR-02.
+-- Expected: no error; four orders in Ready.
+INSERT INTO Technician (technician_id, first_name, last_name, specialty, hourly_rate, hire_date, is_active)
+VALUES (9002, 'Demo', 'EngineMechanic', 'Engine', 500.00, '2020-01-01', TRUE);
+INSERT INTO Vehicle (vehicle_id, customer_id, plate_number, vin_number, brand, model, model_year, fuel_type) VALUES
+    (9003, 9001, '34 DEM 003', 'DEMOVIN0000009003', 'Fiat', 'Egea', 2020, 'Diesel'),
+    (9004, 9001, '34 DEM 004', 'DEMOVIN0000009004', 'Fiat', 'Egea', 2020, 'Diesel'),
+    (9005, 9001, '34 DEM 005', 'DEMOVIN0000009005', 'Fiat', 'Egea', 2020, 'Diesel'),
+    (9006, 9001, '34 DEM 006', 'DEMOVIN0000009006', 'Fiat', 'Egea', 2020, 'Diesel');
+INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, estimated_delivery_date, intake_mileage)
+VALUES (9003, 9003, 9002, 'Repair', CURDATE() + INTERVAL 1 DAY, 10000),
+       (9004, 9004, 9002, 'Repair', CURDATE() + INTERVAL 1 DAY, 10000);
+INSERT INTO OrderLabor (order_id, technician_id, operation_name, operation_category, duration_hours)
+VALUES (9003, 9002, 'Demo service', 'Engine', 1.00), (9004, 9002, 'Demo service', 'Engine', 1.00);
+UPDATE ServiceOrder SET status = 'In Progress' WHERE order_id IN (9003, 9004);
+UPDATE ServiceOrder SET status = 'Testing'     WHERE order_id IN (9003, 9004);
+UPDATE ServiceOrder SET status = 'Ready'       WHERE order_id IN (9003, 9004);
+INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, estimated_delivery_date, intake_mileage)
+VALUES (9005, 9005, 9002, 'Repair', CURDATE() + INTERVAL 1 DAY, 10000),
+       (9006, 9006, 9002, 'Repair', CURDATE() + INTERVAL 1 DAY, 10000);
+INSERT INTO OrderLabor (order_id, technician_id, operation_name, operation_category, duration_hours)
+VALUES (9005, 9002, 'Demo service', 'Engine', 1.00), (9006, 9002, 'Demo service', 'Engine', 1.00);
+UPDATE ServiceOrder SET status = 'In Progress' WHERE order_id IN (9005, 9006);
+UPDATE ServiceOrder SET status = 'Testing'     WHERE order_id IN (9005, 9006);
+UPDATE ServiceOrder SET status = 'Ready'       WHERE order_id IN (9005, 9006);
+
+-- [TAB A] Step 3.1 - starting point: the last number of this year
+-- Expected: for example last_no = 33 right after 02_data_seed.sql.
+SELECT seq_year, last_no FROM InvoiceSequence WHERE seq_year = YEAR(NOW());
+
+-- --- 3a: both advisors commit -----------------------------------------------
+
+-- [TAB A] Step 3.2 - advisor A issues an invoice and does not commit yet
+-- Expected: 1 row; TAB A sees its number, e.g. PS2026000034. TAB A now holds
+-- the lock on this year's InvoiceSequence row.
+START TRANSACTION;
+INSERT INTO Invoice (order_id) VALUES (9003);
+SELECT invoice_number FROM Invoice WHERE order_id = 9003;
+
+-- [TAB B] Step 3.3 - advisor B issues an invoice for another order
+-- Expected: the INSERT WAITS (spinner): trg_invoice_bi needs the same
+-- sequence row. Go to TAB A.
+START TRANSACTION;
+INSERT INTO Invoice (order_id) VALUES (9004);
+
+-- [TAB A] Step 3.4 - advisor A commits
+-- Expected: COMMIT succeeds and the INSERT in TAB B returns at once.
+COMMIT;
+
+-- [TAB B] Step 3.5 - advisor B sees A's number + 1 and commits
+-- Expected: e.g. PS2026000035.
+SELECT invoice_number FROM Invoice WHERE order_id = 9004;
+COMMIT;
+
+-- --- 3b: advisor A rolls back -----------------------------------------------
+
+-- [TAB A] Step 3.6 - advisor A issues an invoice (e.g. PS2026000036), no commit
+START TRANSACTION;
+INSERT INTO Invoice (order_id) VALUES (9005);
+SELECT invoice_number FROM Invoice WHERE order_id = 9005;
+
+-- [TAB B] Step 3.7 - advisor B issues an invoice
+-- Expected: the INSERT WAITS. Go to TAB A.
+START TRANSACTION;
+INSERT INTO Invoice (order_id) VALUES (9006);
+
+-- [TAB A] Step 3.8 - advisor A cancels: ROLLBACK
+-- Expected: ROLLBACK succeeds; the sequence returns to A's starting value and
+-- the INSERT in TAB B returns at once.
+ROLLBACK;
+
+-- [TAB B] Step 3.9 - advisor B gets the number A gave back and commits
+-- Expected: the number shown in step 3.6 (e.g. PS2026000036).
+SELECT invoice_number FROM Invoice WHERE order_id = 9006;
+COMMIT;
+
+-- [TAB A] Step 3.10 - result of scenario 3
+-- Expected: three invoices with consecutive numbers (9003, 9004, 9006),
+-- none for 9005, last_no = the last of them, and the audit view returns
+-- 0 rows (no gap, no duplicate, numbers in date order).
+SELECT order_id, invoice_number, issued_at FROM Invoice WHERE order_id BETWEEN 9003 AND 9006 ORDER BY invoice_number;
+SELECT seq_year, last_no FROM InvoiceSequence WHERE seq_year = YEAR(NOW());
+SELECT COUNT(*) AS audit_rows FROM v_invoice_numbering_audit;

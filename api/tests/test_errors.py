@@ -110,3 +110,25 @@ def test_settings_reject_short_jwt_secret(monkeypatch):
     finally:
         monkeypatch.undo()
         config.get_settings.cache_clear()
+
+
+def test_mileage_limit_matches_D21():
+    from datetime import date
+    from app.schemas import MAX_MILEAGE, OrderIn, OrderPatch
+    assert MAX_MILEAGE == 2_000_000
+    body = {"vehicle_id": 1, "lead_technician_id": 1, "order_type": "Repair",
+            "estimated_delivery_date": date(2026, 12, 8)}
+    assert OrderIn(intake_mileage=2_000_000, **body).intake_mileage == 2_000_000
+    with pytest.raises(ValueError):
+        OrderIn(intake_mileage=2_000_001, **body)
+    with pytest.raises(ValueError):
+        OrderPatch(intake_mileage=2_000_001)
+
+
+@pytest.mark.parametrize("msg,code", [
+    ("D23: invoice number is assigned by the database", "D23"),
+    ("D24: invoice date is earlier than the last issued invoice", "D24"),
+])
+def test_invoice_numbering_errors(msg, code):
+    e = translate(err(1644, msg))
+    assert e.code == code and "D2" not in e.message

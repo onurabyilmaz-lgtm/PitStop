@@ -83,7 +83,24 @@ def test_invoice_number_format(client, mgr):
     o = ready_order_with_lines(client, mgr)
     inv = _issue(client, mgr, o["order"]["order_id"]).json()
     assert re.fullmatch(r"PS\d{4}\d{6}", inv["invoice_number"])
-    assert inv["invoice_number"].endswith(f"{o['order']['order_id']:06d}")
+    assert inv["invoice_number"][2:6] == str(inv["issued_at"])[:4]
+
+
+def test_invoice_numbers_are_gap_free_D23(client, mgr, sql):
+    """Two invoices in a row get consecutive numbers from the database, whatever the order ids."""
+    first = _issue(client, mgr, ready_order_with_lines(client, mgr)["order"]["order_id"]).json()
+    second = _issue(client, mgr, ready_order_with_lines(client, mgr)["order"]["order_id"]).json()
+    assert int(second["invoice_number"][6:]) == int(first["invoice_number"][6:]) + 1
+    assert sql("SELECT COUNT(*) AS n FROM v_invoice_numbering_audit")[0]["n"] == 0
+
+
+def test_failed_invoice_uses_no_number_D23(client, mgr):
+    o = fresh_order(client, mgr)
+    set_status(client, mgr, o["order"]["order_id"], "In Progress", "Testing", "Ready")
+    assert _issue(client, mgr, o["order"]["order_id"]).status_code == 409  # BR-06, no lines
+    first = _issue(client, mgr, ready_order_with_lines(client, mgr)["order"]["order_id"]).json()
+    second = _issue(client, mgr, ready_order_with_lines(client, mgr)["order"]["order_id"]).json()
+    assert int(second["invoice_number"][6:]) == int(first["invoice_number"][6:]) + 1
 
 
 def test_pay_then_deliver_ok(client, mgr, headers):

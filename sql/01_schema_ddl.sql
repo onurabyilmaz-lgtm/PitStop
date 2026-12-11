@@ -7,7 +7,7 @@
 --
 -- Part 1: tables, CHECK constraints, foreign keys, indexes   (Phase 1)
 -- Part 2: triggers                                            (Phase 2)
--- Part 3: views                                               (Phase 3)
+-- Part 3: views                                               (Phase 3; D23-D25 audit and masking views)
 --
 -- The script is re-runnable: it drops every PitStop object first.
 -- =============================================================================
@@ -19,9 +19,10 @@ USE pitstop;
 -- Dropping a table also drops its triggers.
 -- -----------------------------------------------------------------------------
 SET FOREIGN_KEY_CHECKS = 0;
-DROP VIEW  IF EXISTS v_invoice_summary, v_technician_workload, v_vehicle_mileage, v_critical_stock;
+DROP VIEW  IF EXISTS v_invoice_summary, v_technician_workload, v_vehicle_mileage, v_critical_stock,
+                     v_invoice_numbering_audit, v_customer_masked;
 DROP PROCEDURE IF EXISTS sp_assert_order_editable;
-DROP TABLE IF EXISTS Invoice, OrderPartUsage, OrderLabor, ServiceOrder, Vehicle, SparePart, Technician, Customer;
+DROP TABLE IF EXISTS InvoiceSequence, Invoice, OrderPartUsage, OrderLabor, ServiceOrder, Vehicle, SparePart, Technician, Customer;
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- =============================================================================
@@ -217,6 +218,7 @@ CREATE TABLE OrderPartUsage (
 CREATE TABLE Invoice (
     invoice_id      INT                                      NOT NULL AUTO_INCREMENT,
     order_id        INT                                      NOT NULL,
+    -- D23: filled by trg_invoice_bi from InvoiceSequence (PS + year + 6 digits)
     invoice_number  VARCHAR(20)                              NOT NULL,
     issued_at       TIMESTAMP                                NOT NULL DEFAULT CURRENT_TIMESTAMP,
     tax_rate        DECIMAL(5,2)                             NOT NULL DEFAULT 20.00,
@@ -236,6 +238,17 @@ CREATE TABLE Invoice (
     CONSTRAINT chk_invoice_paid_after_issued CHECK (paid_at IS NULL OR paid_at >= issued_at),
     CONSTRAINT fk_invoice_serviceorder FOREIGN KEY (order_id)
         REFERENCES ServiceOrder (order_id) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 9. InvoiceSequence: D23 gap-free invoice numbers, one counter per calendar year.
+-- last_no is the last number issued in seq_year. Only trg_invoice_bi writes it,
+-- in the same transaction as the invoice, so a failed or rolled-back invoice
+-- does not use up a number.
+CREATE TABLE InvoiceSequence (
+    seq_year  SMALLINT  NOT NULL,
+    last_no   INT       NOT NULL,
+    CONSTRAINT pk_invoicesequence PRIMARY KEY (seq_year),
+    CONSTRAINT chk_invoicesequence_last_no CHECK (last_no >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- =============================================================================
@@ -688,11 +701,26 @@ END$$
 -- Invoice
 -- -----------------------------------------------------------------------------
 
--- Order of checks: D20, BR-03, BR-06, D10 payment method, then paid_at default
+-- Order of checks: D23 (no manual number), D20, BR-03, BR-06, D10 payment
+-- method, paid_at default, then D23 numbering with the D24 date check.
+-- The numbering runs last, so the sequence row is locked only for an invoice
+-- that passed every other trigger check.
 CREATE TRIGGER trg_invoice_bi BEFORE INSERT ON Invoice
 FOR EACH ROW
 BEGIN
-    DECLARE v_status VARCHAR(20);
+    DECLARE v_status   VARCHAR(20);
+    DECLARE v_year     SMALLINT;
+    DECLARE v_last_no  INT;
+    DECLARE v_last_at  TIMESTAMP;
+    DECLARE v_later    INT;
+
+    -- D23: the number always comes from InvoiceSequence. A column left out of
+    -- the INSERT (or given as NULL) arrives here as NULL; MySQL checks NOT NULL
+    -- only after the BEFORE trigger, so the trigger can fill it.
+    IF NEW.invoice_number IS NOT NULL THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'D23: invoice number is assigned by the database';
+    END IF;
 
     -- D20: no invoice dated in the future (1 hour tolerance, as for check-in).
     -- issued_at is immutable afterwards (D10), so no update check is needed.
@@ -724,6 +752,53 @@ BEGIN
     END IF;
     IF NEW.payment_status = 'Paid' AND NEW.paid_at IS NULL THEN
         SET NEW.paid_at = NOW();
+    END IF;
+
+    -- D23: gap-free number 'PS' + year + 6 digits, restarting at 000001 each
+    -- calendar year (year of issued_at in the session time zone).
+    -- A NULL issued_at is left to the NOT NULL check of the column.
+    IF NEW.issued_at IS NOT NULL THEN
+        SET v_year = YEAR(NEW.issued_at);
+
+        -- Create the year's row if it is missing, then lock it. The INSERT ...
+        -- ON DUPLICATE KEY UPDATE comes first because it takes the row lock
+        -- whether or not the row exists. A SELECT ... FOR UPDATE on a missing
+        -- row takes only a gap lock, and two sessions holding that gap lock
+        -- and then inserting the row would deadlock.
+        INSERT INTO InvoiceSequence (seq_year, last_no) VALUES (v_year, 0)
+            ON DUPLICATE KEY UPDATE last_no = last_no;
+        SELECT last_no INTO v_last_no
+          FROM InvoiceSequence
+         WHERE seq_year = v_year
+           FOR UPDATE;
+
+        IF v_last_no >= 999999 THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'D23: invoice numbers of this year are used up';
+        END IF;
+
+        -- D24: not dated before the last issued invoice, so the number order
+        -- is the date order. Both reads are locking reads: they see the
+        -- latest committed rows, not this transaction's older snapshot.
+        -- (a) an invoice of a later year exists: this one would be back-dated
+        SELECT COUNT(*) INTO v_later
+          FROM InvoiceSequence
+         WHERE seq_year > v_year AND last_no > 0
+           FOR SHARE;
+        -- (b) the last invoice of this year, found by its number
+        IF v_last_no > 0 THEN
+            SELECT issued_at INTO v_last_at
+              FROM Invoice
+             WHERE invoice_number = CONCAT('PS', v_year, LPAD(v_last_no, 6, '0'))
+               FOR SHARE;
+        END IF;
+        IF v_later > 0 OR NEW.issued_at < v_last_at THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'D24: invoice date is earlier than the last issued invoice';
+        END IF;
+
+        SET NEW.invoice_number = CONCAT('PS', v_year, LPAD(v_last_no + 1, 6, '0'));
+        UPDATE InvoiceSequence SET last_no = v_last_no + 1 WHERE seq_year = v_year;
     END IF;
 END$$
 
@@ -849,3 +924,71 @@ SELECT part_id,
        critical_stock_threshold
 FROM SparePart
 WHERE stock_quantity <= critical_stock_threshold;
+
+-- D23 / D24: invoice numbering audit. Numbers are compared with the previous
+-- number of the same year (LAG over the number order). Returns only invoices
+-- with a problem, so a healthy database returns 0 rows:
+--   bad format   number is not 'PS' + 4-digit year + 6 digits
+--   gap          the first number of a year is not 000001, or a number is not
+--                the previous number + 1 (a number was skipped)
+--   date order   the invoice is dated before the invoice with the previous number
+CREATE VIEW v_invoice_numbering_audit AS
+SELECT a.invoice_id,
+       a.invoice_number,
+       a.issued_at,
+       a.prev_invoice_number,
+       a.prev_issued_at,
+       a.problem
+FROM (SELECT n.invoice_id,
+             n.invoice_number,
+             n.issued_at,
+             n.prev_invoice_number,
+             n.prev_issued_at,
+             CASE
+                 WHEN NOT REGEXP_LIKE(n.invoice_number, '^PS[0-9]{10}$', 'c')
+                     THEN 'bad format'
+                 WHEN n.prev_no IS NULL AND n.seq_no <> 1
+                     THEN 'gap: first number of the year is not 000001'
+                 WHEN n.prev_no IS NOT NULL AND n.seq_no <> n.prev_no + 1
+                     THEN 'gap: previous number is not this number - 1'
+                 WHEN n.issued_at < n.prev_issued_at
+                     THEN 'date order: dated before the previous number'
+             END AS problem
+      FROM (SELECT i.invoice_id,
+                   i.invoice_number,
+                   i.issued_at,
+                   i.seq_no,
+                   LAG(i.seq_no)         OVER w AS prev_no,
+                   LAG(i.invoice_number) OVER w AS prev_invoice_number,
+                   LAG(i.issued_at)      OVER w AS prev_issued_at
+            FROM (SELECT invoice_id,
+                         invoice_number,
+                         issued_at,
+                         CAST(SUBSTRING(invoice_number, 3, 4) AS UNSIGNED) AS seq_year,
+                         CAST(SUBSTRING(invoice_number, 7)    AS UNSIGNED) AS seq_no
+                  FROM Invoice) i
+            WINDOW w AS (PARTITION BY i.seq_year ORDER BY i.seq_no)) n) a
+WHERE a.problem IS NOT NULL;
+
+-- D25 (KVKK): customer list with masked personal data, for readers who do not
+-- need the full contact and identity data. A fleet's company name is not
+-- personal data and is shown in full; the contact person's name is masked.
+--   customer_name          'Ahmet Y.'          first name + initial of the last name
+--   phone_number           '0555 *** ** 01'    area code and last 2 digits
+--   email                  'a***@alanadi.com'  first character and the domain
+--   national_id_or_tax_no  '*********01'       last 2 digits
+-- SQL SECURITY DEFINER: a reader needs SELECT on this view only, not on
+-- Customer (see sql/admin/kvkk_roles.sql).
+CREATE SQL SECURITY DEFINER VIEW v_customer_masked AS
+SELECT customer_id,
+       customer_type,
+       company_name,
+       CONCAT(TRIM(first_name), ' ', LEFT(TRIM(last_name), 1), '.')        AS customer_name,
+       CONCAT(LEFT(phone_number, 4), ' *** ** ', RIGHT(phone_number, 2))    AS phone_number,
+       CASE WHEN email IS NOT NULL
+            THEN CONCAT(LEFT(email, 1), '***', SUBSTRING(email, LOCATE('@', email)))
+       END                                                                   AS email,
+       CONCAT(REPEAT('*', CHAR_LENGTH(national_id_or_tax_no) - 2),
+              RIGHT(national_id_or_tax_no, 2))                               AS national_id_or_tax_no,
+       created_at
+FROM Customer;

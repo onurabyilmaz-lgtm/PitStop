@@ -37,8 +37,9 @@ BEGIN
     UPDATE ServiceOrder SET status='In Progress' WHERE order_id=v_order;
     UPDATE ServiceOrder SET status='Testing'     WHERE order_id=v_order;
     UPDATE ServiceOrder SET status='Ready'       WHERE order_id=v_order;
-    INSERT INTO Invoice (order_id, invoice_number, payment_status, payment_method)
-      VALUES (v_order, CONCAT('VOL', LPAD(i,8,'0')), 'Paid', 'Credit Card');
+    -- invoice number assigned by trg_invoice_bi (D23)
+    INSERT INTO Invoice (order_id, payment_status, payment_method)
+      VALUES (v_order, 'Paid', 'Credit Card');
     UPDATE ServiceOrder SET status='Delivered'   WHERE order_id=v_order;
     COMMIT;
     SET i = i + 1;
@@ -59,11 +60,19 @@ FROM SparePart WHERE part_id=7001;
 -- teknisyen 3000 is yapti ama hic biri aktif degil (hepsi Delivered)
 SELECT * FROM v_technician_workload WHERE technician_id=7001;
 
+-- D23 / D24: numbers are gap-free and in date order (0 rows expected)
+SELECT COUNT(*) AS audit_rows FROM v_invoice_numbering_audit;
+SELECT seq_year, last_no, (SELECT COUNT(*) FROM Invoice) AS invoices FROM InvoiceSequence;
+
 -- view süreleri
 SET @t0 = NOW(6);
 SELECT COUNT(*), SUM(grand_total) FROM v_invoice_summary;
 SELECT TIMESTAMPDIFF(MICROSECOND, @t0, NOW(6))/1000 AS v_invoice_summary_ms;
+-- invoice of the 1500th volume cycle (vehicle 101500), looked up by its number
+SET @inv_no = (SELECT i.invoice_number FROM Invoice i
+               JOIN ServiceOrder o ON o.order_id = i.order_id
+               WHERE o.vehicle_id = 101500);
 SET @t0 = NOW(6);
-SELECT * FROM v_invoice_summary WHERE invoice_number = 'VOL00001500';
+SELECT * FROM v_invoice_summary WHERE invoice_number = @inv_no;
 SELECT TIMESTAMPDIFF(MICROSECOND, @t0, NOW(6))/1000 AS tek_fatura_ms;
-EXPLAIN SELECT * FROM v_invoice_summary WHERE invoice_number = 'VOL00001500';
+EXPLAIN SELECT * FROM v_invoice_summary WHERE invoice_number = @inv_no;

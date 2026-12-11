@@ -33,11 +33,12 @@ def get_invoice(invoice_id: int) -> dict:
 @router.post("/orders/{order_id}/invoice", status_code=201)
 def issue_invoice(order_id: int, _: User = Depends(ISSUE)) -> dict:
     """Lock the order; BR-03 (Ready only) and BR-06 (has lines) come from trg_invoice_bi.
-    UNIQUE(order_id) turns a double click into 409."""
+    The invoice number is not sent: trg_invoice_bi assigns the next gap-free number
+    of the year (D23) and returns it with the invoice. UNIQUE(order_id) turns a
+    double click into 409."""
     with transaction() as cur:
         lock_row(cur, "ServiceOrder", "order_id", order_id, "Order")
-        cur.execute("""INSERT INTO Invoice (order_id, invoice_number)
-                       VALUES (%s, CONCAT('PS', YEAR(NOW()), LPAD(%s, 6, '0')))""", (order_id, order_id))
+        cur.execute("INSERT INTO Invoice (order_id) VALUES (%s)", (order_id,))
         invoice_id = cur.lastrowid
     return get_invoice(invoice_id)
 

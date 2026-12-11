@@ -19,6 +19,10 @@
 -- Dates are fixed (2026-05-20 .. 2026-11-18, today = 2026-11-19) and always
 -- satisfy check_in_at <= issued_at <= paid_at <= delivered_at.
 --
+-- Invoice numbers are not given: trg_invoice_bi assigns PS<year><6 digits>
+-- from InvoiceSequence (D23). Invoices are issued in issued_at order (D24), so
+-- orders 13, 21 and 29 wait in Ready until the next order's invoice is issued.
+--
 -- Contents: 12 customers (3 fleets), 25 vehicles, 8 technicians (2 per
 -- specialty, 1 inactive), 30 parts (5 categories, 4 at or below the critical
 -- threshold), 40 orders (31 Delivered, 3 Cancelled, 2 Ready with an unpaid
@@ -31,6 +35,7 @@ USE pitstop;
 -- 0. Empty the tables
 -- -----------------------------------------------------------------------------
 SET FOREIGN_KEY_CHECKS = 0;
+TRUNCATE TABLE InvoiceSequence;
 TRUNCATE TABLE Invoice;
 TRUNCATE TABLE OrderPartUsage;
 TRUNCATE TABLE OrderLabor;
@@ -48,6 +53,7 @@ DROP PROCEDURE IF EXISTS zz_seed_advance;
 DROP PROCEDURE IF EXISTS zz_seed_invoice;
 DROP PROCEDURE IF EXISTS zz_seed_pay;
 DROP PROCEDURE IF EXISTS zz_seed_deliver;
+DROP PROCEDURE IF EXISTS zz_seed_finish;
 DROP PROCEDURE IF EXISTS zz_seed_complete;
 
 DELIMITER $$
@@ -71,14 +77,13 @@ BEGIN
     END LOOP;
 END$$
 
--- Issues the invoice (number PS<year><order id, 6 digits>) at p_issued.
+-- Issues the invoice at p_issued. The number comes from trg_invoice_bi (D23).
 CREATE PROCEDURE zz_seed_invoice(IN p_order INT, IN p_issued DATETIME)
 BEGIN
     IF p_issued < (SELECT check_in_at FROM ServiceOrder WHERE order_id = p_order) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'SEED: issued_at before check_in_at';
     END IF;
-    INSERT INTO Invoice (order_id, invoice_number, issued_at)
-    VALUES (p_order, CONCAT('PS', YEAR(p_issued), LPAD(p_order, 6, '0')), p_issued);
+    INSERT INTO Invoice (order_id, issued_at) VALUES (p_order, p_issued);
 END$$
 
 -- Records the payment at p_paid.
@@ -103,14 +108,21 @@ BEGIN
      WHERE order_id = p_order;
 END$$
 
+-- Finishes a Ready order: invoice -> Paid -> Delivered.
+CREATE PROCEDURE zz_seed_finish(IN p_order INT, IN p_issued DATETIME, IN p_paid DATETIME,
+                                IN p_method VARCHAR(20), IN p_delivered DATETIME)
+BEGIN
+    CALL zz_seed_invoice(p_order, p_issued);
+    CALL zz_seed_pay(p_order, p_method, p_paid);
+    CALL zz_seed_deliver(p_order, p_delivered);
+END$$
+
 -- Full path for a finished job: Ready -> invoice -> Paid -> Delivered.
 CREATE PROCEDURE zz_seed_complete(IN p_order INT, IN p_issued DATETIME, IN p_paid DATETIME,
                                   IN p_method VARCHAR(20), IN p_delivered DATETIME)
 BEGIN
     CALL zz_seed_advance(p_order, 'Ready');
-    CALL zz_seed_invoice(p_order, p_issued);
-    CALL zz_seed_pay(p_order, p_method, p_paid);
-    CALL zz_seed_deliver(p_order, p_delivered);
+    CALL zz_seed_finish(p_order, p_issued, p_paid, p_method, p_delivered);
 END$$
 
 DELIMITER ;
@@ -326,7 +338,8 @@ INSERT INTO OrderLabor (order_id, technician_id, operation_name, operation_categ
     (13, 6, 'Side mirror replacement', 'Bodywork', 0.70),
     (13, 5, 'Paint and finish',        'Bodywork', 3.00);
 INSERT INTO OrderPartUsage (order_id, part_id, quantity_used) VALUES (13, 25, 1), (13, 30, 1);
-CALL zz_seed_complete(13, '2026-07-15 12:00:00', '2026-07-22 09:30:00', 'Bank Transfer', '2026-07-22 10:00:00');
+-- Ready now; invoiced after order 14 (D24: invoices in date order)
+CALL zz_seed_advance(13, 'Ready');
 
 -- Order 14 - second visit of vehicle 1
 INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage, customer_complaint)
@@ -335,6 +348,8 @@ INSERT INTO OrderLabor (order_id, technician_id, operation_name, operation_categ
 VALUES (14, 2, 'Periodic maintenance', 'Engine', 1.00);
 INSERT INTO OrderPartUsage (order_id, part_id, quantity_used) VALUES (14, 7, 1), (14, 13, 4), (14, 9, 1);
 CALL zz_seed_complete(14, '2026-07-14 14:00:00', '2026-07-14 14:05:00', 'Cash', '2026-07-14 14:30:00');
+-- Order 13 is invoiced now, after order 14's earlier-dated invoice
+CALL zz_seed_finish(13, '2026-07-15 12:00:00', '2026-07-22 09:30:00', 'Bank Transfer', '2026-07-22 10:00:00');
 
 -- Order 15 - rental car, suspension noise (labor only)
 INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage, customer_complaint)
@@ -397,7 +412,8 @@ INSERT INTO OrderLabor (order_id, technician_id, operation_name, operation_categ
     (21, 5, 'Headlight unit replacement', 'Bodywork', 1.00, 10),
     (21, 5, 'Paint and finish',           'Bodywork', 5.00, 10);
 INSERT INTO OrderPartUsage (order_id, part_id, quantity_used) VALUES (21, 26, 1), (21, 29, 1), (21, 27, 1);
-CALL zz_seed_complete(21, '2026-08-20 16:00:00', '2026-08-28 10:00:00', 'Bank Transfer', '2026-08-28 11:00:00');
+-- Ready now; invoiced after order 22 (D24: invoices in date order)
+CALL zz_seed_advance(21, 'Ready');
 
 -- Order 22 - courier van service
 INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage, customer_complaint)
@@ -406,6 +422,8 @@ INSERT INTO OrderLabor (order_id, technician_id, operation_name, operation_categ
 VALUES (22, 2, 'Periodic maintenance', 'Engine', 1.50, 10);
 INSERT INTO OrderPartUsage (order_id, part_id, quantity_used) VALUES (22, 11, 1), (22, 14, 6), (22, 12, 1), (22, 10, 1);
 CALL zz_seed_complete(22, '2026-08-18 16:00:00', '2026-08-18 16:30:00', 'Bank Transfer', '2026-08-18 17:00:00');
+-- Order 21 is invoiced now, after order 22's earlier-dated invoice
+CALL zz_seed_finish(21, '2026-08-20 16:00:00', '2026-08-28 10:00:00', 'Bank Transfer', '2026-08-28 11:00:00');
 
 -- Order 23 - misfire
 INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage, customer_complaint)
@@ -469,7 +487,8 @@ INSERT INTO OrderLabor (order_id, technician_id, operation_name, operation_categ
     (29, 8, 'Lower control arm replacement', 'Suspension', 2.00),
     (29, 5, 'Front bumper repair and paint', 'Bodywork',   3.00);
 INSERT INTO OrderPartUsage (order_id, part_id, quantity_used) VALUES (29, 17, 1);
-CALL zz_seed_complete(29, '2026-10-03 12:00:00', '2026-10-09 10:00:00', 'Bank Transfer', '2026-10-09 10:30:00');
+-- Ready now; invoiced after order 30 (D24: invoices in date order)
+CALL zz_seed_advance(29, 'Ready');
 
 -- Order 30 - second visit of courier van 13
 INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage, customer_complaint)
@@ -478,6 +497,8 @@ INSERT INTO OrderLabor (order_id, technician_id, operation_name, operation_categ
 VALUES (30, 1, 'Periodic maintenance', 'Engine', 1.50, 10);
 INSERT INTO OrderPartUsage (order_id, part_id, quantity_used) VALUES (30, 11, 1), (30, 14, 6), (30, 12, 1);
 CALL zz_seed_complete(30, '2026-10-02 16:00:00', '2026-10-02 16:30:00', 'Bank Transfer', '2026-10-02 17:00:00');
+-- Order 29 is invoiced now, after order 30's earlier-dated invoice
+CALL zz_seed_finish(29, '2026-10-03 12:00:00', '2026-10-09 10:00:00', 'Bank Transfer', '2026-10-09 10:30:00');
 
 -- Order 31 - rental car, power windows (labor only)
 INSERT INTO ServiceOrder (order_id, vehicle_id, lead_technician_id, order_type, check_in_at, estimated_delivery_date, intake_mileage, customer_complaint)
@@ -561,6 +582,7 @@ UPDATE Technician SET is_active = FALSE WHERE technician_id = 6;
 -- 8. Remove the helper procedures
 -- -----------------------------------------------------------------------------
 DROP PROCEDURE IF EXISTS zz_seed_complete;
+DROP PROCEDURE IF EXISTS zz_seed_finish;
 DROP PROCEDURE IF EXISTS zz_seed_deliver;
 DROP PROCEDURE IF EXISTS zz_seed_pay;
 DROP PROCEDURE IF EXISTS zz_seed_invoice;

@@ -48,10 +48,14 @@ FRIENDLY: dict[str, str] = {
     "D10: invoices cannot be deleted": "Invoices cannot be deleted.",
     "D20: check-in time cannot be in the future": "The check-in time cannot be in the future.",
     "D20: invoice date cannot be in the future": "The invoice date cannot be in the future.",
+    "D23: invoice number is assigned by the database": "The invoice number is assigned automatically; do not send one.",
+    "D23: invoice numbers of this year are used up": "No invoice numbers are left for this year.",
+    "D24: invoice date is earlier than the last issued invoice":
+        "The invoice date cannot be earlier than the last issued invoice.",
 }
 
 # Rules that describe invalid input rather than a conflict with stored data.
-UNPROCESSABLE_CODES = {"BR-09"}
+UNPROCESSABLE_CODES = {"BR-09", "D23"}
 
 # Every CHECK constraint in sql/01_schema_ddl.sql -> (rule code, sentence shown to staff).
 # The code is the decision in docs/DEVIATIONS.md; "CHECK" where the report itself defines the rule.
@@ -98,6 +102,8 @@ CHECK_CODES = {
     "chk_invoice_tax_rate": ("D22", "The VAT rate must be 0, 1, 10 or 20%."),
     "chk_invoice_paid_details": ("D10", "A paid invoice must record the payment time and method."),
     "chk_invoice_paid_after_issued": ("D19", "The payment time cannot be before the invoice date."),
+    # Invoice sequence
+    "chk_invoicesequence_last_no": ("D23", "The invoice number counter cannot be negative."),
 }
 
 DUPLICATE_FIELDS = {
